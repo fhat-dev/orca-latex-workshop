@@ -5,7 +5,7 @@ import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
 import { isInside, readJson, writeJson } from './files.mjs'
-import { loadProposal, publicProposal } from './proposals.mjs'
+import { activeProposal, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
 import { createSynctex } from './synctex.mjs'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -39,7 +39,10 @@ export class Session {
     for (const id of await readdir(proposalFolder).catch(() => [])) {
       if (!UUID.test(id)) continue
       const proposal = await loadProposal(path.join(proposalFolder, id))
-      if (proposal) this.proposals.set(id, proposal)
+      if (proposal) {
+        await reconcileAcceptance(this, proposal)
+        this.proposals.set(id, proposal)
+      }
     }
     if (build) this.ensureBuild()
   }
@@ -239,6 +242,7 @@ export class Session {
       root: this.root, workspace: this.workspace.name, ...this.buildState(), watchError: this.watchError,
       autoCompile: this.settings.autoCompile !== false,
       latest: this.latest?.id, comments: this.comments,
+      activeProposal: activeProposal(this)?.id,
       proposals: await Promise.all([...this.proposals.values()].map(publicProposal))
     }
   }

@@ -3,38 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EmbedPDF Review Prototype</title>
-  <link rel="stylesheet" href="./style.css">
+  <title>PDF Review · LaTeX Workshop</title>
+  <link rel="stylesheet" href="./embedpdf-review.css">
 </head>
 <body>
-  <header>
-    <div><h1>EmbedPDF Review</h1><p id="document"></p></div>
-    <div class="tools">
-      <a href="./">Back to LaTeX Review</a>
+  <header class="topbar">
+    <a class="icon-button back" href="./" aria-label="Back to LaTeX Review" title="Back to LaTeX Review">←</a>
+    <div class="document-heading">
+      <h1>PDF Review</h1>
+      <span id="document"></span>
+    </div>
+    <div class="topbar-actions">
+      <div id="status" role="status" data-kind="loading">Loading preview…</div>
       <button id="latest" type="button" hidden>Latest PDF</button>
-      <button id="rebuild" type="button">Rebuild</button>
+      <button id="rebuild" type="button" title="Rebuild from saved files">Rebuild</button>
     </div>
   </header>
-  <div id="status" role="status">Loading EmbedPDF…</div>
+  <p id="build-error" role="alert" hidden></p>
   <main>
-    <section id="embedpdf" class="preview" aria-label="PDF preview"></section>
-    <aside>
-      <h2>Comments</h2>
-      <div class="tools">
-        <button id="use-text" type="button" disabled>Comment on selection</button>
-        <button id="mark-area" type="button" disabled>Mark area</button>
+    <section id="embedpdf" aria-label="PDF preview"></section>
+    <div id="viewer-notices"></div>
+    <aside id="comments-panel" aria-label="Review comments">
+      <div class="sidebar-header">
+        <h2>Comments</h2><span id="comment-count" hidden></span>
       </div>
-      <form id="comment" hidden>
-        <p id="draft-anchor"></p>
-        <label for="body">Comment</label>
-        <textarea id="body" required maxlength="8000" rows="3"></textarea>
-        <div class="tools">
-          <button type="submit">Save comment</button>
-          <button id="cancel" type="button">Cancel</button>
-        </div>
-      </form>
-      <p id="feedback" role="status"></p>
-      <ul id="comments"></ul>
+      <div class="sidebar-content">
+        <form id="comment" hidden>
+          <label for="body">New comment</label>
+          <blockquote id="draft-anchor"></blockquote>
+          <textarea id="body" placeholder="What should change?" required maxlength="8000" rows="3"></textarea>
+          <div class="form-actions">
+            <button id="cancel" class="quiet" type="button">Cancel</button>
+            <button class="primary" type="submit">Save comment</button>
+          </div>
+        </form>
+        <p id="feedback" role="status"></p>
+        <p id="empty" hidden>Select text or mark an area to start a comment.</p>
+        <ul id="comments"></ul>
+        <form id="send-comments" hidden>
+          <label for="review-agent">Review agent</label>
+          <select id="review-agent" required></select>
+          <button class="primary" type="submit">Send selected comments</button>
+        </form>
+        <section id="review-proposals" aria-label="Proposals"></section>
+      </div>
     </aside>
   </main>
   <script type="module" src="./embedpdf-review.js"></script>

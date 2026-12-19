@@ -22,7 +22,7 @@ async function cliPath() {
   return 'orca-ide'
 }
 
-async function call(workspace, ...args) {
+export async function callOrca(workspace, ...args) {
   const executable = await cliPath()
   let stdout
   try {
@@ -30,17 +30,23 @@ async function call(workspace, ...args) {
       cwd: workspace.path, timeout: 45_000, maxBuffer: 4 * 1024 * 1024
     }))
   } catch (error) {
-    if (!error.stdout) throw new Error(error.code === 'ENOENT' ? 'The Orca CLI could not be found.' : 'The Orca CLI did not complete the request.')
+    if (!error.stdout) {
+      const message = error.code === 'ENOENT' ? 'The Orca CLI could not be found.' : 'The Orca CLI did not complete the request.'
+      throw Object.assign(new Error(message), { code: error.code })
+    }
     stdout = error.stdout
   }
   const reply = JSON.parse(stdout)
   if (!reply.ok) {
     const error = new Error(reply.error?.message ?? 'Orca could not complete the request.')
     error.code = reply.error?.code
+    error.data = reply.error?.data
     throw error
   }
   return reply.result
 }
+
+const call = callOrca
 
 function sessionId(id) {
   return `orca_session_id:${String(id).replace(/^orca_session_id:/, '')}`
@@ -96,17 +102,26 @@ export const orcaAgents = {
     return agents.map(({ id, name, default: preferred }) => ({ id, name, preferred: Boolean(preferred) }))
   },
 
-  async start(workspace, agent, title, prompt) {
-    const { outcome } = await call(workspace, 'agent', 'launch', '--agent', agent, '--worktree', workspace.id, '--focus', '--prompt', prompt)
+  async start(workspace, agent, title, prompt, { focus = true } = {}) {
+    const args = ['agent', 'launch', '--agent', agent, '--worktree', workspace.id,
+      ...(focus ? ['--focus'] : []), '--prompt', prompt]
+    let result
+    try {
+      result = await call(workspace, ...args)
+    } catch (error) {
+      if (typeof error.data?.operationId !== 'string') throw error
+      result = await call(workspace, ...args, '--retry-launch', error.data.operationId)
+    }
+    const { outcome, prompt: receipt } = result
     const tab = outcome.kind === 'structured'
       ? { kind: 'chat', id: outcome.sessionId }
       : { kind: 'terminal', handle: outcome.handle }
     try {
       if (tab.kind === 'chat') await call(workspace, 'chat', 'rename', '--session', tab.id, '--name', title)
       else await call(workspace, 'terminal', 'rename', '--terminal', tab.handle, '--title', title)
-      return { ...tab, named: true }
+      return { ...tab, named: true, delivery: receipt?.outcome }
     } catch {
-      return { ...tab, named: false }
+      return { ...tab, named: false, delivery: receipt?.outcome }
     }
   },
 
@@ -124,9 +139,19 @@ export const orcaAgents = {
     }
   },
 
-  async send(workspace, tab, prompt) {
-    if (tab.kind === 'chat') await call(workspace, 'agent', 'send', sessionId(tab.id), prompt)
-    else await call(workspace, 'orchestration', 'send', '--to', tab.handle, '--type', 'dispatch', '--subject', 'LaTeX diagnosis', '--body', prompt)
+  async send(workspace, tab, prompt, subject = 'LaTeX diagnosis', retryRequest) {
+    const retry = retryRequest ? ['--retry-request', retryRequest] : []
+    if (tab.kind === 'chat') return call(workspace, 'agent', 'send', sessionId(tab.id), prompt, ...retry)
+    return call(workspace, 'orchestration', 'send', '--to', tab.handle, '--type', 'dispatch', '--subject', subject, '--body', prompt, ...retry)
+  },
+
+  async wait(workspace, requestId) {
+    return call(workspace, 'agent', 'wait', requestId, '--timeout', '1')
+  },
+
+  async inWorktree(workspace) {
+    const { agents } = await call(workspace, 'agent', 'list')
+    return agents.filter(({ worktreeId }) => worktreeId === workspace.worktreeId || worktreeId === workspace.id)
   },
 
   async open(workspace, tab) {

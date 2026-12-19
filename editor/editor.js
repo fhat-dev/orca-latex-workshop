@@ -279,7 +279,7 @@ openBrowser.addEventListener('click', async () => {
   openBrowser.disabled = true
   try {
     // Prepare the URL ahead of this click so Orca gets the external-open request in its gesture.
-    const result = await orca.shell.openExternal(entry.url)
+    const result = await orca.shell.openExternal(new URL('embedpdf-review', entry.url).href)
     feedback.textContent = result.opened ? '' : 'Browser opening was cancelled.'
   } catch (error) {
     feedback.textContent = error.message

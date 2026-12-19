@@ -3,12 +3,14 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { pipeline } from 'node:stream/promises'
-import { acceptProposal, collectProposal, Conflict, startProposal } from './proposals.mjs'
+import { acceptProposal, activeProposal, cleanupProposal, collectProposal, Conflict, discardProposal, discussProposal, reconcileAcceptance, startProposal } from './proposals.mjs'
+import { reviewWorktrees } from './review-worktree.mjs'
 
 const assets = new Map([
   ['', ['index.html', 'text/html; charset=utf-8']],
   ['embedpdf-review', ['embedpdf-review.html', 'text/html; charset=utf-8']],
   ['embedpdf-review.js', ['embedpdf-review.js', 'text/javascript; charset=utf-8']],
+  ['embedpdf-review.css', ['embedpdf-review.css', 'text/css; charset=utf-8']],
   ['review.js', ['review.js', 'text/javascript; charset=utf-8']],
   ['viewer.js', ['viewer.js', 'text/javascript; charset=utf-8']],
   ['style.css', ['style.css', 'text/css; charset=utf-8']],
@@ -40,7 +42,7 @@ async function body(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-export async function startServer(host, { openSource } = {}) {
+export async function startServer(host, { openSource, review = reviewWorktrees() } = {}) {
   const sessions = new Map()
   let origin
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (request, response) => {
@@ -76,18 +78,21 @@ export async function startServer(host, { openSource } = {}) {
         return sendFile(response, file, sdkTypes[sdk[2]])
       }
       if (route === 'state') return json(response, 200, await session.state())
+      if (route === 'review-agents') return json(response, 200, await review.list(session.workspace))
       if (parts[0] === 'pdf' && parts.length === 2) {
         return sendFile(response, (await session.revision(parts[1])).pdf, 'application/pdf')
       }
       if (parts[0] === 'proposal-pdf' && parts.length === 3) {
-        const capture = session.proposals.get(parts[1])?.capture
+        const proposal = session.proposals.get(parts[1])
+        const capture = proposal?.captures?.find((item) => item.capture.id === parts[2])?.capture ?? proposal?.capture
         if (capture?.id === parts[2]) return sendFile(response, capture.pdf, 'application/pdf')
       }
       if (parts[0] === 'proposal-patch' && parts.length === 3) {
         const proposal = session.proposals.get(parts[1])
-        if (proposal?.capture?.id === parts[2]) {
+        const frozen = proposal?.captures?.find((item) => item.capture.id === parts[2]) ?? proposal
+        if (frozen?.capture?.id === parts[2]) {
           response.setHeader('Content-Disposition', 'attachment; filename="proposal.patch"')
-          return sendFile(response, proposal.patch, 'application/octet-stream')
+          return sendFile(response, frozen.patch, 'application/octet-stream')
         }
       }
       return json(response, 404, { error: 'Unknown review resource.' })
@@ -113,16 +118,21 @@ export async function startServer(host, { openSource } = {}) {
         if (!comments.length || comments.length > 20 || new Set(comments.map(({ revision }) => revision)).size !== 1) {
           throw new Error('Select up to 20 comments from one PDF revision.')
         }
-        if (typeof input.agent !== 'string' || !/^[a-z][a-z0-9-]{0,40}$/.test(input.agent)) {
+        const agent = input.agent ?? activeProposal(session)?.agent
+        if (typeof agent !== 'string' || !/^[a-z][a-z0-9-]{0,40}$/.test(agent)) {
           throw new Error('Enter an Orca agent name.')
         }
-        const proposal = await startProposal(session, comments, input.agent, host)
-        session.proposals.set(proposal.id, proposal)
-      } else if (route === 'collect' || route === 'accept') {
+        const proposal = await startProposal(session, comments, agent, review)
+        return json(response, 200, { ok: true, id: proposal.id, status: proposal.status })
+      } else if (['collect', 'accept', 'discard', 'discuss', 'cleanup', 'recheck-acceptance'].includes(route)) {
         const proposal = session.proposals.get(input.id)
         if (!proposal) throw new Error('Unknown proposal.')
-        if (route === 'collect') await collectProposal(session, proposal)
-        else await acceptProposal(session, proposal, input.capture)
+        if (route === 'collect') await collectProposal(session, proposal, review)
+        else if (route === 'accept') await acceptProposal(session, proposal, input.capture, review)
+        else if (route === 'discard') await discardProposal(session, proposal, review)
+        else if (route === 'cleanup') await cleanupProposal(session, proposal, review, { confirmAbsent: input.confirmAbsent === true })
+        else if (route === 'recheck-acceptance') await reconcileAcceptance(session, proposal)
+        else return json(response, 200, await discussProposal(session, proposal, review, host))
       } else {
         throw new Error('Unknown review action.')
       }

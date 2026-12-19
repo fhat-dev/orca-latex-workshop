@@ -86,12 +86,24 @@ function renderDetails() {
 
   const proposals = state.proposals.map((proposal) => {
     const node = element('article')
-    const status = { waiting: 'Waiting for agent edits', ready: 'Ready for review', accepted: 'Accepted', error: 'Agent launch failed', preparing: 'Preparing review' }
+    const status = { waiting: 'Waiting for agent', ready: 'Ready for review', replied: 'Agent replied', accepted: 'Accepted',
+      discarded: 'Discarded', error: 'Agent launch incomplete', preparing: 'Preparing review' }
     node.append(element('p', status[proposal.status] ?? proposal.status))
     if (proposal.error) node.append(element('p', proposal.error))
-    if (['waiting', 'ready', 'error'].includes(proposal.status)) {
+    if (proposal.cleanup?.reason) node.append(element('p', proposal.cleanup.reason))
+    for (const reply of proposal.replies ?? []) node.append(element('p', reply.text))
+    if (proposal.acceptanceUncertain) {
+      node.append(button('Recheck acceptance', () => action('recheck-acceptance', { id: proposal.id }, 'Checking saved files…')))
+    } else if (['waiting', 'ready', 'error', 'replied'].includes(proposal.status)) {
       node.append(button('Build proposal', () => action('collect', { id: proposal.id }, 'Building proposal…')))
+      node.append(button('Discard', () => action('discard', { id: proposal.id }, 'Closing proposal…')))
     }
+    if (proposal.discuss) node.append(button('Discuss in Orca', () => action('discuss', { id: proposal.id }, 'Opening Orca…')))
+    if (proposal.cleanup?.state === 'retained') {
+      node.append(button('Retry cleanup', () => action('cleanup', { id: proposal.id }, 'Checking the review worktree…')))
+    }
+    if (proposal.cleanup?.confirmAbsent) node.append(button('Confirm creation stopped', () =>
+      action('cleanup', { id: proposal.id, confirmAbsent: true }, 'Checking for a review child…')))
     if (proposal.capture) {
       node.append(button('View proposed PDF', () =>
         pdfMode(`proposal-pdf/${proposal.id}/${proposal.capture}`, 'Proposed PDF')))

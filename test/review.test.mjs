@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -8,6 +8,7 @@ import { discoverReviewRoot } from '../worker/discover.mjs'
 import { diagnoseBuild, loadDiagnosis } from '../worker/diagnose.mjs'
 import { git } from '../worker/files.mjs'
 import { chatTabIndex, distinctChatTitle } from '../worker/orca-agent.mjs'
+import { cleanupProposal, discardProposal, reconcileAcceptance, startProposal } from '../worker/proposals.mjs'
 import { startServer } from '../worker/server.mjs'
 import { Session } from '../worker/session.mjs'
 import { detectTools } from '../worker/tools.mjs'
@@ -48,6 +49,55 @@ test('editor text identifies an explicit, nearby, or ambiguous TeX root', async 
   assert.deepEqual(await discoverReviewRoot(directory, 'Unsaved text', true), { root: null, roots: [betaRoot], sourceFile: null })
   await writeFile(path.join(directory, 'scratch.tex'), mainA)
   assert.equal((await discoverReviewRoot(directory, mainA, true)).root, 'scratch.tex')
+})
+
+test('proposal recovery distinguishes untouched, applied, and ambiguous writer files', async (t) => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-accept-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const [writer, baseline, capture] = await Promise.all(['writer', 'baseline', 'capture'].map(async (name) => {
+    const folder = path.join(directory, name)
+    await mkdir(folder)
+    return folder
+  }))
+  const session = { workspace: { path: writer }, revision: async () => ({ snapshot: baseline }) }
+  const proposal = { directory, revision: 'original', capture: { snapshot: capture }, files: ['main.tex'] }
+  await writeFile(path.join(baseline, 'main.tex'), 'baseline')
+  await writeFile(path.join(capture, 'main.tex'), 'proposal')
+  for (const [text, status] of [['baseline', 'ready'], ['proposal', 'accepted'], ['newer writer edit', 'error']]) {
+    await writeFile(path.join(writer, 'main.tex'), text)
+    proposal.status = 'applying'
+    await reconcileAcceptance(session, proposal)
+    assert.equal(proposal.status, status)
+  }
+  assert.equal(proposal.acceptanceUncertain, true)
+  await writeFile(path.join(writer, 'main.tex'), 'baseline')
+  await reconcileAcceptance(session, proposal)
+  assert.equal(proposal.acceptanceUncertain, false)
+  assert.equal(proposal.status, 'ready')
+})
+
+test('definite create refusal releases the closed proposal, while uncertain creation requires confirmation', async (t) => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-create-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const session = { directory, workspace: {}, proposals: new Map(), revision: async () => ({ id: 'original' }) }
+  const comment = { revision: 'original', id: 'comment' }
+  let definite = true
+  const review = {
+    async prepare(source, name) { return { name } },
+    async create() { throw Object.assign(new Error('Fixture launch error'), { definiteRefusal: definite }) },
+    async recover() { return null }
+  }
+  const refused = await startProposal(session, [comment], 'codex', review)
+  await discardProposal(session, refused, review)
+  assert.equal(refused.creationPending, false)
+  definite = false
+  const uncertain = await startProposal(session, [comment], 'codex', review)
+  assert.notEqual(uncertain.id, refused.id)
+  await discardProposal(session, uncertain, review)
+  assert.equal(uncertain.cleanup.confirmAbsent, true)
+  await assert.rejects(startProposal(session, [comment], 'codex', review), /needs cleanup/)
+  await cleanupProposal(session, uncertain, review, { confirmAbsent: true })
+  assert.equal(uncertain.cleanup.state, 'removed')
 })
 
 test('diagnosis names a selected agent tab, reuses it, and keeps context outside the project', async (t) => {
@@ -158,15 +208,47 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
   const relativeChapter = path.join('paper', 'chapter.tex')
   const session = new Session({ workspace, root: relativeRoot, directory: path.join(directory, 'review') })
   const calls = []
+  let removed = false
   const server = await startServer({
     async call(method, params) {
       calls.push({ method, params })
-      if (method === 'workspace.create') return { workspaceId: 'agent' }
-      if (method === 'workspace.list') return { workspaces: [{ id: 'agent', kind: 'worktree', hostId: 'local', path: agent }] }
-      if (method === 'agent.launch') return { terminalId: 'test-terminal' }
+      if (method === 'workspace.open') return { opened: true }
       throw new Error('Unexpected Orca host call: ' + method)
     }
   }, {
+    review: {
+      async prepare(source, name) { return { name } },
+      async create(source, creation) {
+        calls.push({ method: 'create', source, creation })
+        await git(agent, 'clone', '--quiet', source.path, '.')
+        return { id: 'agent', path: agent, head: (await git(agent, 'rev-parse', 'HEAD')).trim() }
+      },
+      async start(child, agent, title, prompt, options) {
+        calls.push({ method: 'start', child, agent, title, prompt, options })
+        return { kind: 'chat', id: 'review-chat', delivery: 'journaled' }
+      },
+      async verify() {},
+      async absent() { return removed },
+      async find() { return { state: 'done', lastAssistantMessage: 'Ready', updatedAt: 32 } },
+      async inWorktree() { return [{ state: 'done' }] },
+      async send(child, tab, prompt, subject, retryRequest) {
+        calls.push({ method: 'followup', child, tab, prompt, subject, retryRequest })
+        if (!retryRequest) throw Object.assign(new Error('Reply lost'), { data: { requestId: 'original-request' } })
+        return { requestId: 'followup-receipt' }
+      },
+      async wait() { return { status: 'done', outcome: 'success' } },
+      async open(child, tab) {
+        calls.push({ method: 'discuss', child, tab })
+        return { focused: true }
+      },
+      async remove(source, child) {
+        assert.equal(await git(child.path, 'status', '--short', '--ignored'), '')
+        calls.push({ method: 'remove', child })
+        await rm(child.path, { recursive: true })
+        removed = true
+        throw new Error('Cleanup reply lost')
+      }
+    },
     async openSource(workspace, source) {
       calls.push({ method: 'openSource', workspace, source })
       return { opened: true }
@@ -251,19 +333,48 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
   assert.equal((await post('send', { ids: [comment.id], agent: 'codex' })).status, 200)
   const [proposal] = (await state()).proposals
   assert.equal(proposal.status, 'waiting')
-  const launch = calls.find(({ method }) => method === 'agent.launch').params
-  assert.equal(launch.workspaceId, 'agent')
+  const launch = calls.find(({ method }) => method === 'start')
+  assert.equal(launch.child.id, 'agent')
+  assert.deepEqual(launch.options, { focus: false })
   assert.match(launch.prompt, /Replace this sentence/)
-  const proposedDirectory = path.join(agent, 'proposal-document-' + proposal.id.slice(0, 8))
+  assert.equal(calls.some(({ method }) => method === 'workspace.open'), false)
+  assert.equal((await post('discuss', { id: proposal.id })).status, 200)
+  assert.equal(calls.find(({ method }) => method === 'discuss').tab.id, 'review-chat')
+  session.proposals.clear()
+  await session.open({ build: false })
+  assert.equal((await post('send', { ids: [comment.id] })).status, 200)
+  assert.equal(calls.filter(({ method }) => method === 'create').length, 1)
+  const second = await (await post('comment', {
+    revision: recovered.latest, page: 1, rect: comment.rect, body: 'Explain the edit.'
+  })).json()
+  assert.equal((await post('send', { ids: [second.comment.id] })).status, 400)
+  assert.equal((await post('send', { ids: [second.comment.id] })).status, 200)
+  const followup = calls.find(({ method }) => method === 'followup')
+  assert.equal(followup.tab.id, 'review-chat')
+  assert.match(followup.prompt, /Explain the edit/)
+  const replay = calls.filter(({ method }) => method === 'followup')[1]
+  assert.equal(replay.prompt, followup.prompt)
+  assert.equal(replay.retryRequest, 'original-request')
+  assert.equal(calls.filter(({ method }) => method === 'start').length, 1)
+  const draft = path.join(agent, 'proposal-document-' + proposal.id.slice(0, 8))
+  const proposedDirectory = path.join(draft, 'source')
   const proposedChapter = path.join(proposedDirectory, relativeChapter)
   assert.equal(await readFile(proposedChapter, 'utf8'), 'Saved draft.\n')
+  const moved = path.join(draft, 'moved-source')
+  await rename(proposedDirectory, moved)
+  await symlink(writer, proposedDirectory, 'dir')
+  assert.equal((await post('collect', { id: proposal.id })).status, 409)
+  await rm(proposedDirectory)
+  await rename(moved, proposedDirectory)
   await writeFile(proposedChapter, 'Proposed draft.\n')
   const legacyBytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])
   await writeFile(path.join(proposedDirectory, 'legacy.txt'), legacyBytes)
+  await writeFile(path.join(draft, 'agent-replies.json'), JSON.stringify({ [second.comment.id]: 'I corrected the wording.' }))
   const collection = await post('collect', { id: proposal.id })
   assert.equal(collection.status, 200, await collection.text())
   const [ready] = (await state()).proposals
   assert.equal(ready.status, 'ready')
+  assert.deepEqual(ready.replies, [{ id: second.comment.id, text: 'I corrected the wording.' }])
   assert.match(ready.diff, /\+Proposed draft\./)
   assert.equal((await get(`proposal-pdf/${ready.id}/${ready.capture}`)).status, 200)
   const patch = Buffer.from(await (await get(`proposal-patch/${ready.id}/${ready.capture}`)).arrayBuffer())
@@ -276,6 +387,7 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
   assert.equal(await readFile(chapter, 'utf8'), 'Conflicting saved edit.\n')
   assert.equal((await state()).proposals[0].status, 'ready')
   await writeFile(chapter, 'Saved draft.\n')
+  await writeFile(proposedChapter, 'Newer work after capture.\n')
   const unrelated = path.join(writer, 'notes.txt')
   await writeFile(unrelated, 'Independent writer edit.\n')
   const acceptance = await accept()
@@ -284,6 +396,16 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
   assert.deepEqual(await readFile(path.join(writer, 'legacy.txt')), legacyBytes)
   assert.equal(await readFile(unrelated, 'utf8'), 'Independent writer edit.\n')
   assert.equal((await accept()).status, 409)
+  assert.equal((await state()).proposals[0].cleanup.state, 'retained')
+  assert.equal(await readFile(proposedChapter, 'utf8'), 'Newer work after capture.\n')
+  assert.equal((await get('proposal-pdf/' + ready.id + '/' + ready.capture)).status, 200)
+  await writeFile(proposedChapter, 'Proposed draft.\n')
+  const cleanup = await post('cleanup', { id: proposal.id })
+  assert.equal(cleanup.status, 200, await cleanup.text())
+  assert.equal((await state()).proposals[0].cleanup.state, 'retained')
+  assert.equal((await post('cleanup', { id: proposal.id })).status, 200)
+  assert.equal((await state()).proposals[0].cleanup.state, 'removed')
+  assert.equal(calls.filter(({ method }) => method === 'remove').length, 1)
 
   const oldRoot = await readFile(path.join(writer, relativeRoot), 'utf8')
   await writeFile(path.join(writer, relativeRoot), oldRoot.replace('\\input{chapter}', '\\null\\newpage\n\\input{chapter}'))
