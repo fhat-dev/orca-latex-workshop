@@ -79,7 +79,7 @@ export default async function activate(orca) {
         const session = new Session({ workspace: row, root, directory, settings })
         try {
           await session.open({ build: false })
-          server ??= startServer(orca.host).catch((error) => {
+          server ??= startServer(orca.host, { openSource }).catch((error) => {
             server = null
             throw error
           })
@@ -116,10 +116,7 @@ export default async function activate(orca) {
     return { ...result, title: diagnosis.title, agentName: diagnosis.agentName, named: diagnosis.tab.named }
   })
 
-  orca.panels.handle('review.openSource', async ({ key, file, line }) => {
-    const entry = await sessions.get(key)
-    if (!entry) throw new Error('The review session expired. Try opening the diagnostic again.')
-    const { workspace } = entry.session
+  async function openSource(workspace, { file, line }) {
     if (typeof file !== 'string' || path.isAbsolute(file) || !/\.tex$/i.test(file) ||
         !Number.isSafeInteger(line) || line < 1) throw new Error('Invalid TeX source location.')
     const absolute = path.resolve(workspace.path, file)
@@ -136,6 +133,12 @@ export default async function activate(orca) {
       if (pendingJumps.get(workspace.id) === jump) pendingJumps.delete(workspace.id)
       throw error
     }
+  }
+
+  orca.panels.handle('review.openSource', async ({ key, file, line }) => {
+    const entry = await sessions.get(key)
+    if (!entry) throw new Error('The review session expired. Try opening the diagnostic again.')
+    return openSource(entry.session.workspace, { file, line })
   })
 
   close = async () => {

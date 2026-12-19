@@ -1,0 +1,12 @@
+{
+  "name": "orca-latex-workshop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@embedpdf/viewer": "3.8.0"
+  }
+}

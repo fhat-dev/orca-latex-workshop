@@ -31,4 +31,12 @@ node --test
 orca plugin check . --json
 ```
 
+### EmbedPDF review prototype
+
+Run `npm ci` on the prototype branch, reload the development plugin, and open a LaTeX document in Orca. Keep the LaTeX Review editor open, click **Open in browser**, then choose **EmbedPDF prototype** in the browser toolbar. The EmbedPDF viewer and its WASM worker are served from the plugin's loopback server.
+
+- Select text on one page and choose **Comment on selection**, or choose **Mark area** and drag a rectangle. Save the comment with the form in the Workshop sidebar. Comments saved there reappear after a page reload.
+- Use **Original PDF** to see the annotation on its original build. **Locate in latest PDF** follows the matching source line after a rebuild. **Open source** jumps to that line in the Orca editor. When a changed source line has no unique match, the prototype keeps the original available and reports that it cannot jump reliably.
+- Use **Back to LaTeX Review** for sending comments to agents, reviewing proposals, and applying changes.
+
 The worker’s compiler, TeX tool detection, diagnostics, SyncTeX parser, browser viewer, and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2). See the upstream [MIT notice](LICENSE), [CodeMirror notices](editor/vendor/NOTICE.txt), and [PDF.js license](browser/vendor/pdfjs/LICENSE).

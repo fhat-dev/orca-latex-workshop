@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { watch } from 'node:fs'
-import { mkdir, readdir, realpath } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
@@ -168,25 +168,70 @@ export class Session {
     return result
   }
 
+  syncFor(revision) {
+    if (!this.syncing.has(revision.id)) {
+      this.syncing.set(revision.id, createSynctex({ synctexPath: revision.synctex, rootDir: path.dirname(revision.root) }))
+    }
+    return this.syncing.get(revision.id)
+  }
+
   async addComment(input) {
-    const { page, rect, revision: id } = input
+    const { page, rect, revision: id, quads = [] } = input
     const text = typeof input.text === 'string' ? input.text.trim().slice(0, 8000) : ''
     const body = typeof input.body === 'string' ? input.body.trim() : ''
+    const validPoint = (point) => point && Number.isFinite(point.x) && Number.isFinite(point.y)
+    const corners = ['upperLeft', 'upperRight', 'lowerLeft', 'lowerRight']
     if (!body || body.length > 8000 || !Number.isInteger(page) || page < 1 ||
-        !rect || !['x', 'y', 'w', 'h'].every((key) => Number.isFinite(rect[key]) && rect[key] >= 0)) {
+        !rect || !['x', 'y', 'w', 'h'].every((key) => Number.isFinite(rect[key]) && rect[key] >= 0) ||
+        !Array.isArray(quads) || quads.length > 64 ||
+        quads.some((quad) => !quad || !corners.every((key) => validPoint(quad[key])))) {
       throw new Error('Select a PDF area and enter a comment.')
     }
     const revision = await this.revision(id)
-    if (!this.syncing.has(id)) {
-      this.syncing.set(id, createSynctex({ synctexPath: revision.synctex, rootDir: path.dirname(revision.root) }))
-    }
-    const point = await this.syncing.get(id).inverse(page, rect.x + rect.w / 2, rect.y + rect.h / 2).catch(() => null)
+    const first = quads[0]
+    const x = first ? (first.upperLeft.x + first.lowerRight.x) / 2 : rect.x + rect.w / 2
+    const y = first ? (first.upperLeft.y + first.lowerRight.y) / 2 : rect.y + rect.h / 2
+    const point = await this.syncFor(revision).inverse(page, x, y).catch(() => null)
     const file = point && isInside(revision.snapshot, point.file) ? await realpath(point.file).catch(() => null) : null
     const source = file && isInside(revision.snapshot, file) ? { file: path.relative(revision.snapshot, file), line: point.line } : null
     const comment = { id: randomUUID(), revision: id, page, rect, text, body, source }
+    if (quads.length) comment.quads = quads
     const comments = [...this.comments, comment]
     await writeJson(path.join(this.directory, 'comments.json'), comments)
     this.comments = comments
+    return comment
+  }
+
+  async commentSource(id, destination) {
+    const comment = this.comments.find((item) => item.id === id)
+    if (!comment?.source) throw new Error('This comment has no SyncTeX source location.')
+    const original = await this.revision(comment.revision)
+    const { file, line } = comment.source
+    async function readSource(directory) {
+      const filename = await realpath(path.resolve(directory, file)).catch(() => null)
+      if (!filename || !isInside(directory, filename)) throw new Error('The source file is no longer available.')
+      return readFile(filename, 'utf8')
+    }
+    const [before, after] = await Promise.all([readSource(original.snapshot), readSource(destination)])
+    if (before === after) return { file, line }
+    const originalLine = before.split(/\r?\n/)[line - 1]?.trim()
+    const lines = after.split(/\r?\n/)
+    const match = lines.findIndex((text) => text.trim() === originalLine)
+    if (!originalLine || match < 0 || lines.findLastIndex((text) => text.trim() === originalLine) !== match) {
+      throw new Error('The original source line could not be uniquely matched. Open the original PDF to review the comment.')
+    }
+    return { file, line: match + 1 }
+  }
+
+  async locateComment(id) {
+    const revision = this.latest
+    if (!revision) throw new Error('Compile the current document first.')
+    const source = await this.commentSource(id, revision.snapshot)
+    const point = await this.syncFor(revision).forward(path.join(revision.snapshot, source.file), source.line)
+    if (!point || point.line !== source.line || !point.boxes.length) {
+      throw new Error('SyncTeX did not find the source line in the latest PDF.')
+    }
+    return { revision: revision.id, ...point, source }
   }
 
   async state() {

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EmbedPDF Review Prototype</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <div><h1>EmbedPDF Review</h1><p id="document"></p></div>
+    <div class="tools">
+      <a href="./">Back to LaTeX Review</a>
+      <button id="latest" type="button" hidden>Latest PDF</button>
+      <button id="rebuild" type="button">Rebuild</button>
+    </div>
+  </header>
+  <div id="status" role="status">Loading EmbedPDF…</div>
+  <main>
+    <section id="embedpdf" class="preview" aria-label="PDF preview"></section>
+    <aside>
+      <h2>Comments</h2>
+      <div class="tools">
+        <button id="use-text" type="button" disabled>Comment on selection</button>
+        <button id="mark-area" type="button" disabled>Mark area</button>
+      </div>
+      <form id="comment" hidden>
+        <p id="draft-anchor"></p>
+        <label for="body">Comment</label>
+        <textarea id="body" required maxlength="8000" rows="3"></textarea>
+        <div class="tools">
+          <button type="submit">Save comment</button>
+          <button id="cancel" type="button">Cancel</button>
+        </div>
+      </form>
+      <p id="feedback" role="status"></p>
+      <ul id="comments"></ul>
+    </aside>
+  </main>
+  <script type="module" src="./embedpdf-review.js"></script>
+</body>
+</html>

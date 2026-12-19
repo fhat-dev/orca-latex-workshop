@@ -7,6 +7,8 @@ import { acceptProposal, collectProposal, Conflict, startProposal } from './prop
 
 const assets = new Map([
   ['', ['index.html', 'text/html; charset=utf-8']],
+  ['embedpdf-review', ['embedpdf-review.html', 'text/html; charset=utf-8']],
+  ['embedpdf-review.js', ['embedpdf-review.js', 'text/javascript; charset=utf-8']],
   ['review.js', ['review.js', 'text/javascript; charset=utf-8']],
   ['viewer.js', ['viewer.js', 'text/javascript; charset=utf-8']],
   ['style.css', ['style.css', 'text/css; charset=utf-8']],
@@ -14,6 +16,7 @@ const assets = new Map([
     'vendor/pdfjs/' + name, ['vendor/pdfjs/' + name, 'text/javascript; charset=utf-8']
   ])
 ])
+const sdkTypes = { js: 'text/javascript; charset=utf-8', wasm: 'application/wasm', json: 'application/json' }
 
 function json(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -37,7 +40,7 @@ async function body(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-export async function startServer(host) {
+export async function startServer(host, { openSource } = {}) {
   const sessions = new Map()
   let origin
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (request, response) => {
@@ -45,7 +48,9 @@ export async function startServer(host) {
     response.setHeader('Referrer-Policy', 'no-referrer')
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    response.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    const embedPdf = /^\/[^/]+\/(embedpdf-review(?:\?|$)|embedpdf-sdk\/)/.test(request.url)
+    const scripts = embedPdf ? "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; " : ''
+    response.setHeader('Content-Security-Policy', `default-src 'self'; ${scripts}style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`)
     void handle(request, response).catch((error) => {
       if (response.headersSent || response.destroyed) return
       json(response, error instanceof Conflict ? 409 : 400, { error: error.message })
@@ -59,9 +64,17 @@ export async function startServer(host) {
     if (!session) return json(response, 404, { error: 'Review session unavailable.' })
     const route = parts.join('/')
     if (request.method === 'GET') {
-      if (route === '') session.ensureBuild()
+      if (route === '' || route === 'embedpdf-review') session.ensureBuild()
       const asset = assets.get(route)
       if (asset) return sendFile(response, new URL('../browser/' + asset[0], import.meta.url), asset[1])
+      const sdk = /^embedpdf-sdk\/((?:[\w-]+\/)*[\w.-]+\.(js|wasm|json))$/.exec(route)
+      if (sdk) {
+        const file = new URL('../node_modules/@embedpdf/viewer/dist/' + sdk[1], import.meta.url)
+        if (!(await stat(file).catch(() => null))?.isFile()) {
+          return json(response, 404, { error: 'EmbedPDF asset unavailable. Run npm ci in the plugin folder.' })
+        }
+        return sendFile(response, file, sdkTypes[sdk[2]])
+      }
       if (route === 'state') return json(response, 200, await session.state())
       if (parts[0] === 'pdf' && parts.length === 2) {
         return sendFile(response, (await session.revision(parts[1])).pdf, 'application/pdf')
@@ -84,11 +97,16 @@ export async function startServer(host) {
       return json(response, 403, { error: 'Request refused.' })
     }
     const input = await body(request)
+    if (route === 'comment-location') return json(response, 200, await session.locateComment(input.id))
+    if (route === 'comment-source' && openSource) {
+      const source = await session.commentSource(input.id, session.workspace.path)
+      return json(response, 200, { ...await openSource(session.workspace, source), source })
+    }
     await session.serialize(async () => {
       if (route === 'rebuild') {
         session.schedule(0)
       } else if (route === 'comment') {
-        await session.addComment(input)
+        json(response, 200, { ok: true, comment: await session.addComment(input) })
       } else if (route === 'send') {
         const selected = Array.isArray(input.ids) ? new Set(input.ids) : new Set()
         const comments = session.comments.filter(({ id }) => selected.has(id))
@@ -109,7 +127,7 @@ export async function startServer(host) {
         throw new Error('Unknown review action.')
       }
     })
-    json(response, 200, { ok: true })
+    if (!response.headersSent) json(response, 200, { ok: true })
   }
 
   await new Promise((resolve, reject) => {

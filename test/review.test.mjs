@@ -166,6 +166,11 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
       if (method === 'agent.launch') return { terminalId: 'test-terminal' }
       throw new Error('Unexpected Orca host call: ' + method)
     }
+  }, {
+    async openSource(workspace, source) {
+      calls.push({ method: 'openSource', workspace, source })
+      return { opened: true }
+    }
   })
   t.after(async () => {
     session.close()
@@ -279,4 +284,23 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
   assert.deepEqual(await readFile(path.join(writer, 'legacy.txt')), legacyBytes)
   assert.equal(await readFile(unrelated, 'utf8'), 'Independent writer edit.\n')
   assert.equal((await accept()).status, 409)
+
+  const oldRoot = await readFile(path.join(writer, relativeRoot), 'utf8')
+  await writeFile(path.join(writer, relativeRoot), oldRoot.replace('\\input{chapter}', '\\null\\newpage\n\\input{chapter}'))
+  await writeFile(chapter, '% Line inserted after commenting.\nSaved draft.\n')
+  const current = await waitFor((value) => value.status === 'ready' && value.latest !== recovered.latest)
+  const located = await post('comment-location', { id: comment.id })
+  assert.equal(located.status, 200)
+  const destination = await located.json()
+  assert.equal(destination.revision, current.latest)
+  assert.equal(destination.page, 2)
+  assert.deepEqual(destination.source, { file: relativeChapter, line: 2 })
+  const opened = await post('comment-source', { id: comment.id })
+  assert.deepEqual(await opened.json(), { opened: true, source: destination.source })
+  assert.deepEqual(calls.at(-1), { method: 'openSource', workspace, source: destination.source })
+  assert.equal((await state()).comments[0].revision, recovered.latest)
+  await writeFile(chapter, 'Saved draft.\nSaved draft.\n')
+  const ambiguous = await post('comment-source', { id: comment.id })
+  assert.equal(ambiguous.status, 400)
+  assert.match((await ambiguous.json()).error, /could not be uniquely matched/)
 })
