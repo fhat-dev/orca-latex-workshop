@@ -1,0 +1,43 @@
+\documentclass[11pt]{article}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.8em}
+
+\begin{document}
+
+\section*{PDF Review Test}
+
+Select several lines of this paragraph in the PDF and choose \textbf{Add comment}.
+The survey team cross-checked the elevation readings from the north and south
+routes. The two routes agreed at the ridge, but the readings taken beside the river
+varied by several metres. A second survey would help explain the discrepancy.
+
+Use \textbf{Mark area} to draw a rectangle around the diagram or the equation.
+
+\begin{center}
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(230,66)
+    \put(0,16){\framebox(84,34){North route}}
+    \put(84,33){\vector(1,0){62}}
+    \put(146,16){\framebox(84,34){Ridge station}}
+  \end{picture}
+\end{center}
+
+\[
+  \Delta h = h_{\mathrm{ridge}} - h_{\mathrm{river}}
+\]
+
+\newpage
+% SyncTeX test: save a comment on the silver compass sentence on page 2.
+% Then uncomment the next line, save, and use Latest location on that comment.
+% \null\newpage
+
+\section*{SyncTeX Target}
+
+The silver compass points toward the northern ridge during the morning survey.
+
+After the extra page is enabled, this sentence moves to page 3.
+Use \textbf{Latest location} to jump there, \textbf{Open source} to jump to
+the sentence in Orca, and \textbf{Original PDF} to return to page 2.
+
+\end{document}
