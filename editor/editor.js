@@ -1,0 +1,428 @@
+import {
+  basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
+  oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
+} from './vendor/codemirror.mjs'
+
+const $ = (id) => document.getElementById(id)
+const compile = $('compile')
+const openBrowser = $('open-browser')
+const status = $('status')
+const buildIndicator = $('build-indicator')
+const buildTooltip = $('build-tooltip')
+const compileTime = $('compile-time')
+const feedback = $('feedback')
+const logToggle = $('toggle-log')
+const diagnose = $('diagnose')
+const diagnosisPicker = $('diagnosis-picker')
+const diagnosisForm = $('diagnosis-form')
+const diagnosisOptions = $('diagnosis-agents')
+const diagnosisPickerStatus = $('diagnosis-picker-status')
+const diagnosisStatus = $('diagnosis-status')
+let entry
+let root
+let workspaceId
+let sourceFile
+let sourceView
+let pollTimer
+let discoveryTimer
+let rootOptions
+let buildNumber
+let closed = false
+let requestInFlight = false
+let compileQueued = false
+let opening = false
+let diagnosisBusy = false
+
+function toggleLog(show) {
+  logToggle.setAttribute('aria-expanded', String(show))
+  $('log').hidden = !show
+}
+
+logToggle.addEventListener('click', () => toggleLog($('log').hidden))
+
+function jumpToLine(line) {
+  if (!sourceView || !Number.isSafeInteger(line) || line < 1) return
+  const { doc } = sourceView.state
+  const position = doc.line(Math.min(line, doc.lines)).from
+  sourceView.dispatch({
+    selection: { anchor: position },
+    effects: EditorView.scrollIntoView(position, { y: 'center' })
+  })
+  sourceView.focus()
+}
+
+async function openDiagnostic(file, line) {
+  if (file === sourceFile) {
+    jumpToLine(line)
+    return
+  }
+  try {
+    await orca.plugin.request('review.openSource', { key: entry.key, file, line })
+  } catch (error) {
+    showToolbarError(error)
+  }
+}
+
+function renderLog(state) {
+  const issues = [...state.issues]
+  const failed = state.completedStatus === 'failed'
+  if (failed && !issues.some(({ severity }) => severity === 'error')) {
+    issues.unshift({ severity: 'error', message: state.error || 'TeX exited with an error.' })
+  }
+  const counts = { error: 0, warning: 0 }
+  for (const { severity } of issues) {
+    if (severity === 'error' || severity === 'warning') counts[severity] += 1
+  }
+  const label = Object.entries(counts).filter(([, count]) => count)
+    .map(([severity, count]) => `${count} ${severity}${count === 1 ? '' : 's'}`).join(', ')
+  $('log-title').textContent = label ? 'Build log · ' + label : 'Build log'
+  logToggle.setAttribute('aria-label', label ? 'Build log: ' + label : 'Build log')
+  diagnose.hidden = !label
+  if (!label && diagnosisPicker.open) diagnosisPicker.close()
+
+  const rows = issues.map(({ severity, file, line, message }) => {
+    const row = document.createElement('li')
+    const target = file || (line ? root : null)
+    const clickable = Number.isSafeInteger(line) && line > 0 && typeof target === 'string' &&
+      /^[^/\\]/.test(target) && !/^[A-Za-z]:/.test(target) &&
+      !target.split(/[/\\]/).includes('..') && /\.tex$/i.test(target)
+    const content = document.createElement(clickable ? 'button' : 'div')
+    const type = document.createElement('span')
+    const location = document.createElement('code')
+    const heading = document.createElement('span')
+    const detail = document.createElement('span')
+    row.dataset.severity = severity
+    type.className = 'severity'
+    type.textContent = severity
+    location.textContent = target ? [target, line].filter(Boolean).join(':') : ''
+    location.hidden = !target
+    heading.className = 'issue-heading'
+    heading.append(type, location)
+    detail.className = 'issue-message'
+    detail.textContent = message
+    content.className = 'issue-content'
+    if (clickable) {
+      content.type = 'button'
+      content.title = `Go to ${target}, line ${line}`
+      content.addEventListener('click', () => void openDiagnostic(target, line))
+    }
+    content.append(heading, detail)
+    row.append(content)
+    return row
+  })
+  $('issues').replaceChildren(...rows)
+  $('issues').hidden = !rows.length
+  $('log-summary').hidden = rows.length > 0
+  $('log-summary').textContent = 'No diagnostics for this build.'
+  $('raw-log').hidden = !state.logTail
+  $('output').textContent = state.logTail || ''
+  if (failed) toggleLog(true)
+}
+
+function showBuildStatus(state, durationMs) {
+  if (durationMs !== undefined) {
+    const elapsed = Number.isFinite(durationMs) ? (durationMs / 1000).toFixed(2) : ''
+    compileTime.hidden = !elapsed
+    compileTime.textContent = elapsed ? `${elapsed} s` : ''
+    compileTime.dateTime = elapsed ? `PT${elapsed}S` : ''
+  }
+  const label = { idle: 'Ready to compile', building: 'Compiling', ready: 'Compiled', failed: 'Build failed' }[state]
+  const message = compileTime.hidden ? label : `${label}. Last compile took ${compileTime.textContent}`
+  buildIndicator.dataset.state = state
+  buildTooltip.textContent = label
+  if (status.textContent !== message) status.textContent = message
+}
+
+function renderBuild(state) {
+  compile.disabled = !entry || state.status === 'building'
+  showBuildStatus(state.status, state.durationMs)
+  if (buildNumber !== state.buildNumber && state.buildNumber) {
+    buildNumber = state.buildNumber
+    renderLog(state)
+  }
+  updateDiagnosisButton()
+}
+
+function updateDiagnosisButton() {
+  const unavailable = diagnosisBusy || compile.disabled
+  diagnose.disabled = unavailable
+  $('start-diagnosis').disabled = unavailable
+}
+
+function showDiagnosisPicker(agents, previous) {
+  if (!agents.length) throw new Error('No agents are configured in Orca.')
+  const preferred = agents.find(({ id }) => id === previous) ?? agents.find((agent) => agent.preferred) ?? agents[0]
+  const options = agents.map(({ id, name }) => {
+    const option = document.createElement('label')
+    option.className = 'agent-option'
+    const avatar = document.createElement('span')
+    avatar.className = 'agent-avatar'
+    avatar.setAttribute('aria-hidden', 'true')
+    const icon = document.createElement('span')
+    if (id === 'claude' || id === 'claude-agent-teams') {
+      icon.className = 'agent-logo agent-logo-claude'
+    } else if (id === 'codex') {
+      icon.className = 'agent-logo agent-logo-codex'
+    } else {
+      icon.className = 'agent-icon'
+    }
+    avatar.append(icon)
+    const text = document.createElement('span')
+    text.textContent = name
+    const radio = document.createElement('input')
+    radio.type = 'radio'
+    radio.name = 'agent'
+    radio.value = id
+    radio.checked = preferred.id === id
+    option.append(avatar, text, radio)
+    return option
+  })
+  diagnosisOptions.replaceChildren(...options)
+  diagnosisPickerStatus.textContent = ''
+  if (!$('log').hidden && !diagnosisPicker.open) {
+    diagnosisPicker.showModal()
+    diagnosisOptions.querySelector(':checked')?.focus()
+  }
+}
+
+async function sendDiagnosis(agent = null) {
+  if (!entry || !buildNumber || diagnosisBusy || compile.disabled) return
+  diagnosisBusy = true
+  const message = diagnosisPicker.open ? diagnosisPickerStatus : diagnosisStatus
+  message.textContent = agent ? 'Starting diagnosis…' : 'Checking for an existing diagnosis…'
+  updateDiagnosisButton()
+  try {
+    const result = await orca.plugin.request('review.diagnose', {
+      key: entry.key, buildNumber, agent
+    }, { timeoutMs: 120_000 })
+    if (result.outcome === 'pick') {
+      showDiagnosisPicker(result.agents, result.preferred)
+      diagnosisStatus.textContent = ''
+      return
+    }
+    if (diagnosisPicker.open) diagnosisPicker.close()
+    const tab = result.named ? '“' + result.title + '”' : 'the ' + result.agentName + ' tab'
+    diagnosisStatus.textContent = {
+      started: 'Started in ' + tab + '.',
+      sent: result.focused ? '' : 'Sent this build to ' + tab + '. Select that tab in Orca.',
+      opened: result.focused ? '' : 'Select ' + tab + ' in Orca.',
+      busy: 'The agent is busy or waiting for input in ' + tab + '.'
+    }[result.outcome]
+  } catch (error) {
+    message.textContent = error.message
+  } finally {
+    diagnosisBusy = false
+    updateDiagnosisButton()
+  }
+}
+
+diagnose.addEventListener('click', () => void sendDiagnosis())
+diagnosisForm.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const selected = new FormData(diagnosisForm).get('agent')
+  if (selected) void sendDiagnosis(selected)
+})
+$('cancel-diagnosis').addEventListener('click', () => diagnosisPicker.close())
+diagnosisPicker.addEventListener('close', () => diagnose.focus())
+
+async function prepareReview() {
+  entry = await orca.plugin.request('review.prepare', { workspaceId, root })
+  buildNumber = null
+  diagnose.hidden = true
+  if (diagnosisPicker.open) diagnosisPicker.close()
+  compile.disabled = false
+  openBrowser.disabled = opening
+}
+
+async function updateBuild(force = false) {
+  if (closed || !entry) return
+  if (requestInFlight) {
+    compileQueued ||= force
+    return
+  }
+  requestInFlight = true
+  clearTimeout(pollTimer)
+  try {
+    const request = () => orca.plugin.request('review.buildState', { key: entry.key, compile: force, sourceFile: sourceFile ?? null })
+    let state = await request()
+    if (!state) {
+      await prepareReview()
+      state = await request()
+    }
+    if (state?.jump && !closed) jumpToLine(state.jump)
+    if (state && !closed && !compileQueued) renderBuild(state)
+  } catch (error) {
+    feedback.textContent = error.message
+    compile.disabled = false
+  } finally {
+    requestInFlight = false
+    if (compileQueued) {
+      compileQueued = false
+      void updateBuild(true)
+    } else if (!closed) {
+      pollTimer = setTimeout(updateBuild, 1000)
+    }
+  }
+}
+
+compile.addEventListener('click', () => {
+  compile.disabled = true
+  feedback.textContent = ''
+  showBuildStatus('building')
+  updateDiagnosisButton()
+  void updateBuild(true)
+})
+
+openBrowser.addEventListener('click', async () => {
+  if (!entry || opening) return
+  opening = true
+  openBrowser.disabled = true
+  try {
+    // Prepare the URL ahead of this click so Orca gets the external-open request in its gesture.
+    const result = await orca.shell.openExternal(entry.url)
+    feedback.textContent = result.opened ? '' : 'Browser opening was cancelled.'
+  } catch (error) {
+    feedback.textContent = error.message
+  } finally {
+    opening = false
+    openBrowser.disabled = !entry
+  }
+})
+
+async function chooseRoot(value) {
+  root = value
+  clearTimeout(discoveryTimer)
+  try {
+    await prepareReview()
+  } catch (error) {
+    root = null
+    throw error
+  }
+  $('root-picker').hidden = true
+  void updateBuild()
+}
+
+$('root-picker').addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const submit = event.currentTarget.querySelector('button')
+  submit.disabled = true
+  try {
+    await chooseRoot($('root').value)
+    feedback.textContent = ''
+  } catch (error) {
+    feedback.textContent = error.message
+  } finally {
+    submit.disabled = false
+  }
+})
+
+window.addEventListener('pagehide', () => {
+  closed = true
+  clearTimeout(pollTimer)
+  clearTimeout(discoveryTimer)
+}, { once: true })
+
+async function startEditor() {
+  const doc = await orca.document.session({ debounceMs: 100 })
+  const themeSlot = new Compartment()
+  function theme() {
+    const dark = document.documentElement.classList.contains('dark')
+    return [
+      EditorView.theme({
+        '&': { color: 'var(--orca-foreground)', backgroundColor: 'var(--orca-background)' },
+        '.cm-gutters': { color: 'var(--orca-muted-foreground)', backgroundColor: 'var(--orca-background)' },
+        '.cm-content': { caretColor: 'var(--orca-foreground)' }
+      }, { dark }),
+      syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle)
+    ]
+  }
+  const separator = doc.value.includes('\r\n') ? '\r\n' : '\n'
+  let replacing = false
+  const view = new EditorView({
+    parent: $('editor'),
+    state: EditorState.create({
+      doc: doc.value,
+      extensions: [
+        basicSetup, StreamLanguage.define(stex), indentUnit.of('  '), EditorView.lineWrapping,
+        EditorState.lineSeparator.of(separator), themeSlot.of(theme()),
+        EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
+        EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
+        EditorView.updateListener.of(({ docChanged, state }) => {
+          if (docChanged && !replacing) doc.change(state.sliceDoc())
+        })
+      ]
+    })
+  })
+  sourceView = view
+  orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
+  doc.onReplace((text) => {
+    const current = view.state.doc.toString()
+    const next = text.replace(/\r\n?/g, '\n')
+    if (current === next) return
+    let start = 0
+    let fromEnd = current.length
+    let toEnd = next.length
+    while (start < fromEnd && start < toEnd && current[start] === next[start]) start += 1
+    while (fromEnd > start && toEnd > start && current[fromEnd - 1] === next[toEnd - 1]) {
+      fromEnd -= 1
+      toEnd -= 1
+    }
+    replacing = true
+    try {
+      view.dispatch({ changes: { from: start, to: fromEnd, insert: next.slice(start, toEnd).replaceAll('\n', separator) } })
+    } finally {
+      replacing = false
+    }
+  })
+  window.addEventListener('pagehide', () => {
+    doc.dispose()
+    view.destroy()
+  }, { once: true })
+  return doc
+}
+
+async function startToolbar(doc) {
+  if (closed || root) return
+  const text = doc.value.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '')
+  const prefix = text.slice(0, 8192)
+  let project
+  for (let attempt = 0; !project; attempt += 1) {
+    try {
+      project = await orca.plugin.request('review.context', {
+        workspaceId: workspaceId ?? null, prefix, complete: prefix.length === text.length
+      })
+    } catch (error) {
+      if (attempt === 3) throw error
+      // An editor can mount before Orca finishes focusing the workspace it reopened.
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+  }
+  workspaceId = project.id
+  sourceFile = project.sourceFile
+  if (closed || root) return
+  if (project.jump) jumpToLine(project.jump)
+  if (project.root) {
+    await chooseRoot(project.root)
+    feedback.textContent = ''
+    return
+  }
+  if (!project.roots.length) {
+    feedback.textContent = 'No LaTeX main document was found in this worktree.'
+    $('root-picker').hidden = true
+  } else {
+    feedback.textContent = ''
+    const options = JSON.stringify(project.roots)
+    if (options !== rootOptions) {
+      rootOptions = options
+      $('root').replaceChildren(new Option('Select a document', ''), ...project.roots.map((value) => new Option(value, value)))
+    }
+    $('root-picker').hidden = false
+  }
+  discoveryTimer = setTimeout(() => void startToolbar(doc).catch(showToolbarError), 2000)
+}
+
+function showToolbarError(error) {
+  feedback.textContent = error.message
+}
+
+void startEditor().then(startToolbar).catch(showToolbarError)

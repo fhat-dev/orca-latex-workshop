@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LaTeX Review</title>
+  <link rel="stylesheet" href="./editor.css">
+</head>
+<body>
+  <header class="review-toolbar" aria-label="PDF review toolbar">
+    <div class="toolbar-status">
+      <span id="build-indicator" class="build-indicator" data-state="idle">
+        <button id="toggle-log" class="status-marker" type="button" aria-label="Build log" aria-controls="log" aria-expanded="false">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-tooltip" aria-hidden="true"><span id="build-tooltip">Ready to compile</span></span>
+        </button>
+        <time id="compile-time" aria-hidden="true" hidden></time>
+        <span id="status" class="sr-only" role="status">Ready to compile</span>
+      </span>
+    </div>
+    <div class="toolbar-actions">
+      <button id="open-browser" class="icon-button" type="button" aria-label="Open in browser" title="Open in browser" disabled>
+        <span class="icon-open" aria-hidden="true"></span>
+      </button>
+      <button id="compile" class="icon-button" type="button" aria-label="Compile" title="Compile" disabled>
+        <span class="icon-compile" aria-hidden="true"></span>
+      </button>
+    </div>
+    <span id="feedback" role="status"></span>
+  </header>
+  <form id="root-picker" hidden>
+    <label for="root">Choose the main document for this review</label>
+    <select id="root" required></select>
+    <button>Use document</button>
+  </form>
+  <section id="log" aria-label="Compile log" hidden>
+    <div class="log-heading">
+      <h2 id="log-title">Build log</h2>
+      <button id="diagnose" class="icon-button" type="button" aria-label="Diagnose with agent" title="Diagnose with agent" hidden>
+        <span class="agent-icon" aria-hidden="true"></span>
+      </button>
+    </div>
+    <p id="diagnosis-status" role="status"></p>
+    <p id="log-summary">Compile to see the build log.</p>
+    <ul id="issues" aria-label="Build diagnostics" hidden></ul>
+    <details id="raw-log" hidden>
+      <summary>Raw TeX log (end)</summary>
+      <pre id="output" tabindex="0" aria-label="Raw TeX output"></pre>
+    </details>
+  </section>
+  <dialog id="diagnosis-picker" aria-labelledby="diagnosis-title">
+    <form id="diagnosis-form">
+      <div class="picker-heading">
+        <span class="agent-symbol" aria-hidden="true"><span class="agent-icon"></span></span>
+        <div>
+          <h2 id="diagnosis-title">Diagnose with an agent</h2>
+          <p>Choose an agent to review the build log in this worktree.</p>
+        </div>
+      </div>
+      <fieldset id="diagnosis-agents" aria-label="Available agents"></fieldset>
+      <div class="picker-actions">
+        <button id="cancel-diagnosis" type="button">Cancel</button>
+        <button id="start-diagnosis" type="submit">Start diagnosis</button>
+      </div>
+      <p id="diagnosis-picker-status" role="status"></p>
+    </form>
+  </dialog>
+  <main id="editor"></main>
+  <script type="module" src="./editor.js"></script>
+</body>
+</html>

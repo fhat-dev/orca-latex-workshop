@@ -1,0 +1,77 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "latex-workshop",
+  "name": "LaTeX Workshop",
+  "version": "0.1.0",
+  "description": "Review a local worktree’s LaTeX PDF in an external browser.",
+  "repository": "https://github.com/fhat-dev/orca-latex-workshop",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.259" },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "settings": [
+      {
+        "key": "engine",
+        "title": "TeX engine",
+        "description": "Auto follows a TeX program comment, chooses XeLaTeX for Unicode font packages, and uses pdfLaTeX otherwise.",
+        "type": "string",
+        "enum": ["auto", "pdflatex", "xelatex", "lualatex"],
+        "enumLabels": ["Auto", "pdfLaTeX", "XeLaTeX", "LuaLaTeX"],
+        "default": "auto"
+      },
+      {
+        "key": "autoCompile",
+        "title": "Build automatically",
+        "description": "Build when opening the browser preview for the first time and rebuild the active preview when project files change on disk.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "debounceMs",
+        "title": "Automatic build delay (ms)",
+        "description": "Wait this long after the last saved change. The Compile button builds immediately.",
+        "type": "integer",
+        "default": 300,
+        "minimum": 0,
+        "maximum": 10000
+      },
+      {
+        "key": "useLatexmk",
+        "title": "Use latexmk when available",
+        "description": "Let latexmk manage bibliography tools and repeated TeX runs. Turn off to use Workshop's built-in compiler runner.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "texBinDir",
+        "title": "Extra TeX bin folder",
+        "description": "Search this absolute folder before PATH and standard install locations. A path starting with ~/ also works.",
+        "type": "string",
+        "default": "",
+        "placeholder": "/Library/TeX/texbin",
+        "maxLength": 500
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "review",
+        "title": "LaTeX Review",
+        "extensions": [".tex"],
+        "entry": "editor/index.html",
+        "priority": "default",
+        "contentKind": "text",
+        "frame": "isolated"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:launch" }
+  ]
+}

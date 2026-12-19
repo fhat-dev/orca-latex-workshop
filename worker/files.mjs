@@ -1,0 +1,92 @@
+import { execFile } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { cp, lstat, mkdir, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { promisify } from 'node:util'
+
+const exec = promisify(execFile)
+
+export function isInside(root, file) {
+  const relative = path.relative(root, file)
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
+}
+
+export async function gitBytes(cwd, ...args) {
+  const env = { ...process.env }
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX']) delete env[key]
+  const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd, env, encoding: 'buffer', timeout: 30_000, maxBuffer: 24 * 1024 * 1024
+  })
+  return stdout
+}
+
+export async function git(cwd, ...args) {
+  return (await gitBytes(cwd, ...args)).toString('utf8')
+}
+
+export async function copySources(source, destination) {
+  const canonical = await realpath(source)
+  await cp(canonical, destination, {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    mode: constants.COPYFILE_FICLONE,
+    verbatimSymlinks: true,
+    async filter(file) {
+      if (path.basename(file) === '.git') return false
+      const info = await lstat(file)
+      if (info.isSymbolicLink()) {
+        const target = await readlink(file)
+        const resolved = await realpath(file).catch(() => null)
+        if (path.isAbsolute(target) || !isInside(canonical, path.resolve(path.dirname(file), target)) ||
+            !resolved || !isInside(canonical, resolved)) {
+          // The snapshot must not reference live files or paths outside the worktree.
+          return false
+        }
+      }
+      return info.isDirectory() || info.isFile() || info.isSymbolicLink()
+    }
+  })
+}
+
+export async function writeJson(file, value) {
+  const temporary = file + '.' + randomUUID()
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  await writeFile(temporary, JSON.stringify(value), { mode: 0o600 })
+  await rename(temporary, file)
+}
+
+export async function readJson(file, fallback) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return fallback
+    throw error
+  }
+}
+
+// Reject paths through symlinked parent directories, including a new file below one.
+export async function fingerprint(root, relative) {
+  const absolute = path.resolve(root, relative)
+  if (!isInside(root, absolute) || absolute === root) throw new Error('Invalid proposal path.')
+  let current = root
+  const parts = path.relative(root, absolute).split(path.sep)
+  for (const [index, part] of parts.entries()) {
+    if (part.toLowerCase() === '.git') throw new Error('Invalid proposal path.')
+    current = path.join(current, part)
+    const info = await lstat(current).catch((error) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (!info) return null
+    if (index < parts.length - 1) {
+      if (!info.isDirectory()) throw new Error(`Source path changed: ${relative}`)
+      continue
+    }
+    if (info.isSymbolicLink()) return 'link:' + await readlink(current)
+    if (!info.isFile()) throw new Error(`Source path changed: ${relative}`)
+    const digest = createHash('sha256').update(await readFile(current)).digest('hex')
+    return `${info.mode & 0o111}:${digest}`
+  }
+}
