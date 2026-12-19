@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compare PDFs · LaTeX Workshop</title>
+  <link rel="stylesheet" href="./embedpdf-review.css">
+  <link rel="stylesheet" href="./compare-pdfs.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="icon-button back" href="./embedpdf-review" aria-label="Back to PDF Review" title="Back to PDF Review">←</a>
+    <div class="document-heading">
+      <h1>Compare PDFs</h1>
+      <span id="document"></span>
+    </div>
+    <div class="topbar-actions">
+      <a class="icon-button" id="download" hidden>Download patch</a>
+      <span id="comparison-status" role="status"></span>
+      <button id="accept" class="primary" type="button" hidden>Accept proposal</button>
+    </div>
+  </header>
+  <p id="build-error" role="alert" hidden></p>
+  <main class="compare-layout">
+    <div class="compare-panes">
+      <section class="compare-pane" aria-labelledby="original-title">
+        <header class="pane-heading">
+          <h2 id="original-title">Original PDF</h2>
+          <p id="original-location" aria-live="polite">Loading…</p>
+        </header>
+        <div id="original-view" class="compare-pdf"></div>
+      </section>
+      <section class="compare-pane" aria-labelledby="proposed-title">
+        <header class="pane-heading">
+          <h2 id="proposed-title">Proposed PDF</h2>
+          <p id="proposed-location" aria-live="polite">Loading…</p>
+        </header>
+        <div id="proposed-view" class="compare-pdf"></div>
+      </section>
+    </div>
+    <aside class="compare-changes" aria-labelledby="changes-title">
+      <header class="sidebar-header"><h2 id="changes-title">Source changes</h2></header>
+      <div class="sidebar-content">
+        <label for="changed-file">File</label>
+        <select id="changed-file" disabled></select>
+        <p id="file-stats"></p>
+        <div id="change-picker" hidden>
+          <label for="changed-hunk">Change</label>
+          <select id="changed-hunk"></select>
+        </div>
+        <p id="change-notice" role="status"></p>
+        <pre id="source-diff" tabindex="0" aria-label="Source diff" hidden></pre>
+      </div>
+    </aside>
+  </main>
+  <dialog id="accept-dialog" aria-labelledby="accept-title">
+    <h2 id="accept-title">Accept proposal?</h2>
+    <p>Save your edits in Orca before applying this reviewed patch.</p>
+    <div class="form-actions">
+      <form method="dialog"><button class="quiet">Cancel</button></form>
+      <button id="apply" class="primary" type="button">Apply patch</button>
+    </div>
+  </dialog>
+  <script type="module" src="./compare-pdfs.js"></script>
+</body>
+</html>

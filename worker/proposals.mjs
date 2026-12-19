@@ -438,6 +438,11 @@ export async function loadProposal(directory) {
   return proposal
 }
 
+export function frozenProposal(proposal, captureId) {
+  return proposal?.captures?.find(({ capture }) => capture.id === captureId) ??
+    (proposal?.capture?.id === captureId ? proposal : null)
+}
+
 export async function publicProposal(proposal) {
   const { id, status, error, issues, comments, revision, capture, patch, agent, replies, cleanup } = proposal
   const diff = patch ? await readFile(patch, 'utf8') : null

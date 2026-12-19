@@ -323,6 +323,16 @@ function renderProposals() {
     if (proposal.cleanup?.confirmAbsent) actions.append(control('Confirm creation stopped',
       proposalAction('cleanup', proposal, { confirmAbsent: true })))
     if (proposal.capture) {
+      const compare = document.createElement('a')
+      compare.href = 'compare-pdfs?' + new URLSearchParams({ proposal: proposal.id, capture: proposal.capture })
+      compare.textContent = 'Compare PDFs'
+      compare.dataset.primary = ''
+      compare.addEventListener('click', (event) => {
+        if (!draft && !marking) return
+        event.preventDefault()
+        feedback('Finish or cancel the current annotation first.', 'error')
+      })
+      actions.append(compare)
       actions.append(control('Proposed PDF', async () => {
         if (draft || marking) throw new Error('Finish or cancel the current annotation first.')
         pinned = true

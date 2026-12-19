@@ -141,8 +141,9 @@ h2 { font-size: 16px; font-weight: 670; letter-spacing: -.018em; }
 }
 .comment-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .comment-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
-.comment-actions button { min-height: 29px; padding: 3px 7px; font-size: 11px; }
-.comment-actions button[data-primary] { color: var(--accent-fg); background: var(--accent-bg); border-color: transparent; }
+.comment-actions :is(button, a) { min-height: 29px; padding: 3px 7px; font-size: 11px; }
+.comment-actions a[data-primary] { display: inline-flex; align-items: center; border-radius: 8px; font-weight: 570; text-decoration: none; }
+.comment-actions [data-primary] { color: var(--accent-fg); background: var(--accent-bg); border-color: transparent; }
 
 #comment { margin: 0 0 12px; display: grid; gap: 8px; border-color: var(--accent); }
 #comment label { font-weight: 670; }

@@ -3,7 +3,8 @@ import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { pipeline } from 'node:stream/promises'
-import { acceptProposal, activeProposal, cleanupProposal, collectProposal, Conflict, discardProposal, discussProposal, reconcileAcceptance, startProposal } from './proposals.mjs'
+import { acceptProposal, activeProposal, cleanupProposal, collectProposal, Conflict, discardProposal, discussProposal, frozenProposal, reconcileAcceptance, startProposal } from './proposals.mjs'
+import { proposalComparison } from './proposal-comparison.mjs'
 import { reviewWorktrees } from './review-worktree.mjs'
 
 const assets = new Map([
@@ -11,6 +12,9 @@ const assets = new Map([
   ['embedpdf-review', ['embedpdf-review.html', 'text/html; charset=utf-8']],
   ['embedpdf-review.js', ['embedpdf-review.js', 'text/javascript; charset=utf-8']],
   ['embedpdf-review.css', ['embedpdf-review.css', 'text/css; charset=utf-8']],
+  ['compare-pdfs', ['compare-pdfs.html', 'text/html; charset=utf-8']],
+  ['compare-pdfs.js', ['compare-pdfs.js', 'text/javascript; charset=utf-8']],
+  ['compare-pdfs.css', ['compare-pdfs.css', 'text/css; charset=utf-8']],
   ['review.js', ['review.js', 'text/javascript; charset=utf-8']],
   ['viewer.js', ['viewer.js', 'text/javascript; charset=utf-8']],
   ['style.css', ['style.css', 'text/css; charset=utf-8']],
@@ -50,7 +54,7 @@ export async function startServer(host, { openSource, review = reviewWorktrees()
     response.setHeader('Referrer-Policy', 'no-referrer')
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    const embedPdf = /^\/[^/]+\/(embedpdf-review(?:\?|$)|embedpdf-sdk\/)/.test(request.url)
+    const embedPdf = /^\/[^/]+\/(?:(?:embedpdf-review|compare-pdfs)(?:\?|$)|embedpdf-sdk\/)/.test(request.url)
     const scripts = embedPdf ? "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; " : ''
     response.setHeader('Content-Security-Policy', `default-src 'self'; ${scripts}style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`)
     void handle(request, response).catch((error) => {
@@ -82,17 +86,22 @@ export async function startServer(host, { openSource, review = reviewWorktrees()
       if (parts[0] === 'pdf' && parts.length === 2) {
         return sendFile(response, (await session.revision(parts[1])).pdf, 'application/pdf')
       }
-      if (parts[0] === 'proposal-pdf' && parts.length === 3) {
-        const proposal = session.proposals.get(parts[1])
-        const capture = proposal?.captures?.find((item) => item.capture.id === parts[2])?.capture ?? proposal?.capture
-        if (capture?.id === parts[2]) return sendFile(response, capture.pdf, 'application/pdf')
-      }
-      if (parts[0] === 'proposal-patch' && parts.length === 3) {
-        const proposal = session.proposals.get(parts[1])
-        const frozen = proposal?.captures?.find((item) => item.capture.id === parts[2]) ?? proposal
-        if (frozen?.capture?.id === parts[2]) {
+      const [kind, proposalId, captureId, file, hunk] = parts
+      if (['proposal-pdf', 'proposal-patch', 'proposal-comparison'].includes(kind)) {
+        const proposal = session.proposals.get(proposalId)
+        const frozen = frozenProposal(proposal, captureId)
+        if (!frozen) return json(response, 404, { error: 'This proposal revision is unavailable.' })
+        if (kind === 'proposal-pdf' && parts.length === 3) return sendFile(response, frozen.capture.pdf, 'application/pdf')
+        if (kind === 'proposal-patch' && parts.length === 3) {
           response.setHeader('Content-Disposition', 'attachment; filename="proposal.patch"')
           return sendFile(response, frozen.patch, 'application/octet-stream')
+        }
+        if (kind === 'proposal-comparison') {
+          if (parts.length === 3) return json(response, 200, await proposalComparison(session, proposal, frozen))
+          if (parts.length === 5 && /^\d+$/.test(file) && /^\d+$/.test(hunk)) {
+            const change = await proposalComparison(session, proposal, frozen, { file: Number(file), hunk: Number(hunk) })
+            if (change) return json(response, 200, change)
+          }
         }
       }
       return json(response, 404, { error: 'Unknown review resource.' })

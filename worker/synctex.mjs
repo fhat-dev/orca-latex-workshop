@@ -115,37 +115,48 @@ export function createSynctex({ synctexPath, rootDir, overlayDir }) {
     return lines
   }
 
-  return {
-    /** Where `line` of `file` landed: the page and a strip per visual line it made there. */
-    async forward(file, line) {
-      const data = await load()
-      if (!data) return null
-      const target = path.normalize(file)
-      const tags = new Set([...data.files].filter(([, input]) => samePath(input, target)).map(([tag]) => tag))
-      if (tags.size === 0) return null
-      // The nearest line at or after the cursor that produced output, else the nearest before.
-      let best = null
-      for (const [page, records] of data.pages) {
-        for (const record of records) {
-          if (!tags.has(record.tag) || record.kind === '[' || record.kind === 'v') continue
-          const distance = record.line >= line ? record.line - line : (line - record.line) * 1000
-          if (!best || distance < best.distance || (distance === best.distance && page < best.page)) {
-            best = { distance, page, line: record.line }
-          }
+  async function locate(file, distanceFromLine, includeOnPage = (line, best) => line === best.line) {
+    const data = await load()
+    if (!data) return null
+    const target = path.normalize(file)
+    const tags = new Set([...data.files].filter(([, input]) => samePath(input, target)).map(([tag]) => tag))
+    if (tags.size === 0) return null
+    let best = null
+    for (const [page, records] of data.pages) {
+      for (const record of records) {
+        if (!tags.has(record.tag) || record.kind === '[' || record.kind === 'v') continue
+        const distance = distanceFromLine(record.line)
+        if (distance === Infinity) continue
+        if (!best || distance < best.distance || (distance === best.distance && page < best.page)) {
+          best = { distance, page, line: record.line }
         }
       }
-      if (!best) return null
-      const mine = data.pages.get(best.page).filter((record) => tags.has(record.tag) && record.line === best.line)
-      const boxes = visualLines(mine)
-        .sort((a, b) => a.y - b.y)
-        .slice(0, 12)
-        .map((strip) => ({
-          x: strip.x0,
-          y: strip.y - strip.h,
-          w: Math.max(12, strip.x1 - strip.x0),
-          h: strip.h + strip.d
-        }))
-      return { page: best.page, line: best.line, boxes }
+    }
+    if (!best) return null
+    const mine = data.pages.get(best.page).filter((record) => tags.has(record.tag) && includeOnPage(record.line, best))
+    const boxes = visualLines(mine)
+      .sort((a, b) => a.y - b.y)
+      .slice(0, 12)
+      .map((strip) => ({
+        x: strip.x0,
+        y: strip.y - strip.h,
+        w: Math.max(12, strip.x1 - strip.x0),
+        h: strip.h + strip.d
+      }))
+    return { page: best.page, line: best.line, boxes }
+  }
+
+  return {
+    /** Where `line` of `file` landed: the page and a strip per visual line it made there. */
+    forward(file, line) {
+      // Prefer the nearest line at or after the cursor, then the nearest before it.
+      return locate(file, (candidate) => candidate >= line ? candidate - line : (line - candidate) * 1000)
+    },
+
+    /** Changed source lines on the first page matched by source order. */
+    forwardChanged(file, lines) {
+      const changed = new Set(lines)
+      return locate(file, (line) => changed.has(line) ? line : Infinity, (line) => changed.has(line))
     },
 
     /** The source line under a point of a page (1-based page, PDF points from the top-left). */
