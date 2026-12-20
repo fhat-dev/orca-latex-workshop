@@ -19,5 +19,5 @@
 *.synctex.gz
 *.toc
 
-# Prototype dependencies
+# Node dependencies
 /node_modules/

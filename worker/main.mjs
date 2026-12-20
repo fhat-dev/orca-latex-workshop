@@ -12,6 +12,7 @@ let close = async () => {}
 
 export default async function activate(orca) {
   const sessions = new Map()
+  const urls = new Map()
   const pendingJumps = new Map()
   let server
   let settings
@@ -60,6 +61,23 @@ export default async function activate(orca) {
     return { id: row.id, ...discovery, jump: takeJump(row.id, discovery.sourceFile) }
   })
 
+  async function loadSession(key, row, root) {
+    if (!sessions.has(key)) {
+      const directory = path.join(os.homedir(), '.local', 'share', 'orca-latex-workshop', key)
+      const session = new Session({ workspace: row, root, directory, settings })
+      session.onIdle = () => sessions.delete(key)
+      const pending = session.open({ build: false }).then(() => ({ session })).catch((error) => {
+        sessions.delete(key)
+        session.close()
+        throw error
+      })
+      sessions.set(key, pending)
+    }
+    const { session } = await sessions.get(key)
+    session.touch()
+    return session
+  }
+
   orca.panels.handle('review.prepare', async ({ workspaceId, root }) => {
     const row = await workspace(workspaceId)
     if (typeof root !== 'string' || !root || path.isAbsolute(root) || !/\.tex$/i.test(root)) {
@@ -73,34 +91,25 @@ export default async function activate(orca) {
     const gitRoot = (await git(row.path, 'rev-parse', '--show-toplevel')).trim()
     if (await realpath(gitRoot) !== row.path) throw new Error('The selected folder is not the worktree root.')
     const key = createHash('sha256').update(JSON.stringify([row.id, row.path, root])).digest('hex')
-    if (!sessions.has(key)) {
-      const directory = path.join(os.homedir(), '.local', 'share', 'orca-latex-workshop', key)
-      const pending = (async () => {
-        const session = new Session({ workspace: row, root, directory, settings })
-        try {
-          await session.open({ build: false })
-          server ??= startServer(orca.host, { openSource }).catch((error) => {
-            server = null
-            throw error
-          })
-          return { session, url: (await server).register(session) }
-        } catch (error) {
-          session.close()
-          throw error
-        }
-      })().catch((error) => {
-        sessions.delete(key)
-        throw error
-      })
-      sessions.set(key, pending)
+    server ??= startServer(orca.host, { openSource }).catch((error) => {
+      server = null
+      throw error
+    })
+    const http = await server
+    if (!urls.has(key)) {
+      // Keep only a lightweight route after eviction, so existing browser
+      // bookmarks and comparison tabs can resume without a new URL.
+      urls.set(key, http.register(() => loadSession(key, row, root)))
     }
-    const { url } = await sessions.get(key)
+    await loadSession(key, row, root)
+    const url = urls.get(key)
     return { key, url }
   })
 
   orca.panels.handle('review.buildState', async ({ key, compile, sourceFile }) => {
     const entry = await sessions.get(key)
     if (!entry) return null
+    entry.session.touch()
     if (compile) entry.session.schedule(0)
     return {
       ...entry.session.buildState(),

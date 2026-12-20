@@ -274,7 +274,7 @@ export async function findRequirements({ log, steps, missingEngine, tools, tex =
   }
 
   if (/must invoke LaTeX with the\s*-shell-escape flag/i.test(log) && !shellEscape) {
-    add({ key: 'shell-escape', title: 'This document needs shell escape', detail: 'A package such as minted runs a program while compiling. Turn on “Allow shell escape” in the plugin settings, for documents you trust.', install: [] })
+    add({ key: 'shell-escape', title: 'This document needs shell escape', detail: 'Workshop disables shell escape. Use pre-generated output or a package configuration that does not require external commands.', install: [] })
   }
   if (/You must have [`']pygmentize['`] installed|pygmentize: (command )?not found|'pygmentize' is not recognized/i.test(log)) {
     const pygments = {

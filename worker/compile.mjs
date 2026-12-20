@@ -1,7 +1,7 @@
 // Runs one build of a LaTeX document: latexmk when available, otherwise the engine with
 // BibTeX or Biber and reruns until the cross-references settle.
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { latexmkRcArgs } from './latexmkrc.mjs'
 import { needsRerun, parseLog } from './logparse.mjs'
@@ -127,6 +127,35 @@ function buildEnv(options, dir) {
   }
 }
 
+// Direct engines write one .aux beside each included chapter relative to
+// the output root. Unlike latexmk they do not create its parent directories.
+// A directory symlink inside the project is followed under its alias name, since TeX
+// writes \include{alias/chapter}.aux by the path it was given. Links that leave the project
+// or lead back to an ancestor directory (a cycle) are skipped, and the walk is bounded.
+async function prepareChapterDirs(source, output, project = source) {
+  const root = await realpath(project)
+  const inside = (file) => file === root || file.startsWith(root + path.sep)
+  let budget = 10_000
+  async function walk(directory, target, ancestors) {
+    if (--budget < 0) return
+    const entries = await readdir(directory, { withFileTypes: true })
+    if (entries.some((entry) => /\.tex$/i.test(entry.name))) await mkdir(target, { recursive: true })
+    for (const entry of entries) {
+      const child = path.join(directory, entry.name)
+      let real = null
+      if (entry.isDirectory()) real = await realpath(child)
+      else if (entry.isSymbolicLink()) {
+        real = await realpath(child).catch(() => null)
+        if (!real || !inside(real) || !(await stat(real).catch(() => null))?.isDirectory()) continue
+      } else continue
+      if (ancestors.has(real)) continue
+      await walk(child, path.join(target, entry.name), new Set([...ancestors, real]))
+    }
+  }
+  const start = await realpath(source)
+  await walk(source, output, new Set([start]))
+}
+
 async function compileOnce(options, format) {
   const started = Date.now()
   const dir = path.dirname(options.root)
@@ -166,6 +195,7 @@ async function compileOnce(options, format) {
     steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut })
     if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
   } else {
+    if (outDir !== dir) await prepareChapterDirs(dir, outDir, options.projectRoot ?? dir)
     let runs = 0
     let bibDone = false
     for (;;) {
@@ -235,7 +265,9 @@ async function compileOnce(options, format) {
   // What must be installed, with the command for this system; listed first among the issues too.
   const requirements = await findRequirements({ log, steps, missingEngine, tools: options.tools, tex: options.tex, engine: options.engine, shellEscape: options.shellEscape })
   for (const requirement of [...requirements].reverse()) {
-    const how = requirement.install[0] ? ` To install: ${requirement.install[0]}` : ''
+    const how = requirement.key === 'shell-escape'
+      ? ' ' + requirement.detail
+      : requirement.install[0] ? ` To install: ${requirement.install[0]}` : ''
     issues.unshift({ severity: 'error', file: null, line: null, message: `${requirement.title}.${how}`, requirement: requirement.key })
   }
 

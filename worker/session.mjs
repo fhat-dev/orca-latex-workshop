@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { watch } from 'node:fs'
-import { mkdir, readdir, readFile, realpath } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
 import { isInside, readJson, writeJson } from './files.mjs'
-import { activeProposal, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
+import { Conflict, activeProposal, cleanupRunning, newCommentIds, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
 import { createSynctex } from './synctex.mjs'
 
+const IDLE_MS = 90_000
+const KEEP_RECENT = 3
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 export class Session {
@@ -17,8 +19,11 @@ export class Session {
   latest = null
   issues = []
   comments = []
+  deletedComments = new Map()
   proposals = new Map()
   syncing = new Map()
+  previews = new Map()
+  busy = 0
   mutation = Promise.resolve()
   pending = null
   building = false
@@ -32,11 +37,18 @@ export class Session {
 
   async open({ build = true } = {}) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
+    // TeX and the snapshot integrity checks must agree even under a symlink such as /tmp.
+    this.directory = await realpath(this.directory)
     this.comments = await readJson(path.join(this.directory, 'comments.json'), [])
     this.latest = await readJson(path.join(this.directory, 'latest.json'), null)
     this.diagnosis = await loadDiagnosis(this)
     const proposalFolder = path.join(this.directory, 'proposals')
-    for (const id of await readdir(proposalFolder).catch(() => [])) {
+    // Never prune based on a partial list of proposal baselines.
+    const proposals = await readdir(proposalFolder).catch((error) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const id of proposals) {
       if (!UUID.test(id)) continue
       const proposal = await loadProposal(path.join(proposalFolder, id))
       if (proposal) {
@@ -45,6 +57,51 @@ export class Session {
       }
     }
     if (build) this.ensureBuild()
+  }
+
+  // Only user activity renews this timer. A build triggered by a filesystem
+  // event must not keep an abandoned session alive indefinitely.
+  touch() {
+    if (!this.onIdle || this.signal.aborted) return
+    if (this.idleTimer) return this.idleTimer.refresh()
+    this.idleTimer = setTimeout(() => {
+      if (this.busy || this.building || this.deletedComments.size || cleanupRunning(this)) {
+        this.idleTimer.refresh()
+        return
+      }
+      this.close()
+      this.onIdle()
+    }, this.idleMs ?? IDLE_MS).unref()
+  }
+
+  trackPreview(viewer, revision) {
+    if (!UUID.test(viewer) || !UUID.test(revision)) return
+    this.previews.set(viewer, { revision, expires: Date.now() + IDLE_MS })
+  }
+
+  async pruneRevisions() {
+    const directory = path.join(this.directory, 'revisions')
+    const entries = await readdir(directory, { withFileTypes: true })
+    const completed = []
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !UUID.test(entry.name)) continue
+      const info = await stat(this.revisionPath(entry.name)).catch(() => null)
+      if (info?.isFile()) completed.push({ id: entry.name, time: info.mtimeMs })
+    }
+    completed.sort((a, b) => b.time - a.time)
+    const keep = new Set([this.latest?.id])
+    for (const comment of this.comments) keep.add(comment.revision)
+    for (const { comment } of this.deletedComments.values()) keep.add(comment.revision)
+    for (const proposal of this.proposals.values()) keep.add(proposal.revision)
+    for (const [viewer, preview] of this.previews) {
+      if (preview.expires <= Date.now()) this.previews.delete(viewer)
+    }
+    for (const { id } of completed.slice(KEEP_RECENT)) {
+      if (this.signal.aborted) return
+      if (keep.has(id) || [...this.previews.values()].some((p) => p.revision === id)) continue
+      await rm(path.join(directory, id), { recursive: true, force: true })
+      this.syncing.delete(id)
+    }
   }
 
   ensureBuild() {
@@ -62,9 +119,14 @@ export class Session {
   }
 
   close() {
+    clearTimeout(this.idleTimer)
     this.controller.abort()
     clearTimeout(this.timer)
     this.watcher?.close()
+    this.watcher = null
+    this.watching = false
+    this.syncing.clear()
+    this.previews.clear()
   }
 
   updateSettings(settings) {
@@ -137,6 +199,11 @@ export class Session {
         await writeJson(this.revisionPath(revision.id), revision)
         await writeJson(path.join(this.directory, 'latest.json'), revision)
         this.latest = revision
+        // Serialize with comment and proposal mutations. Cleanup errors must
+        // never turn a successful TeX build into a failed preview.
+        await this.serialize(() => this.pruneRevisions()).catch((error) => {
+          this.watchError = 'Could not clean up older PDF revisions: ' + error.message
+        })
       }
       this.status = revision ? 'ready' : 'failed'
     } catch (error) {
@@ -166,7 +233,8 @@ export class Session {
   }
 
   serialize(callback) {
-    const result = this.mutation.then(callback)
+    this.busy++
+    const result = this.mutation.then(callback).finally(() => { this.busy-- })
     this.mutation = result.catch(() => {})
     return result
   }
@@ -203,6 +271,45 @@ export class Session {
     await writeJson(path.join(this.directory, 'comments.json'), comments)
     this.comments = comments
     return comment
+  }
+
+  async deleteComment(id) {
+    const index = this.comments.findIndex((item) => item.id === id)
+    if (index < 0) throw new Conflict('This comment has already been deleted.')
+    const proposal = activeProposal(this)
+    if (proposal?.comments.includes(id) || proposal?.delivery?.ids?.includes(id) || proposal?.queued?.includes(id)) {
+      throw new Conflict('Finish the active review before deleting this comment.')
+    }
+    const comments = [...this.comments]
+    const [comment] = comments.splice(index, 1)
+    await writeJson(path.join(this.directory, 'comments.json'), comments)
+    this.comments = comments
+
+    // Undo accepts only a server-held copy, so the caller cannot supply a source path.
+    const token = randomUUID()
+    const duration = 30_000
+    this.deletedComments.set(token, { comment, index, expires: Date.now() + duration })
+    setTimeout(() => this.deletedComments.delete(token), duration).unref()
+    return { token, duration }
+  }
+
+  async undoDelete(token) {
+    const entry = this.deletedComments.get(token)
+    if (!entry || entry.expires <= Date.now()) throw new Conflict('The undo period has ended.')
+    const comments = [...this.comments]
+    comments.splice(entry.index, 0, entry.comment)
+    await writeJson(path.join(this.directory, 'comments.json'), comments)
+    this.comments = comments
+    this.deletedComments.delete(token)
+  }
+
+  async resolveComment(id, resolved) {
+    if (typeof resolved !== 'boolean' || !this.comments.some((item) => item.id === id)) {
+      throw new Error('Choose a comment to resolve or reopen.')
+    }
+    const comments = this.comments.map((item) => item.id === id ? { ...item, resolved } : item)
+    await writeJson(path.join(this.directory, 'comments.json'), comments)
+    this.comments = comments
   }
 
   async commentSource(id, destination) {
@@ -242,8 +349,8 @@ export class Session {
       root: this.root, workspace: this.workspace.name, ...this.buildState(), watchError: this.watchError,
       autoCompile: this.settings.autoCompile !== false,
       latest: this.latest?.id, comments: this.comments,
-      activeProposal: activeProposal(this)?.id,
-      proposals: await Promise.all([...this.proposals.values()].map(publicProposal))
+      activeProposal: activeProposal(this)?.id, newCommentIds: newCommentIds(this),
+      proposals: [...this.proposals.values()].map(publicProposal)
     }
   }
 }

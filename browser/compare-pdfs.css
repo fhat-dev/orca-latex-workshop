@@ -73,3 +73,69 @@
   .compare-panes { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
   .compare-pane + .compare-pane { border-left: 0; border-top: 1px solid var(--border); }
 }
+
+#linked-comments .thread-result {
+  margin: 0 0 14px;
+  background: var(--accent-bg);
+  max-height: 26vh;
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+#linked-comments .thread-label { color: var(--accent-fg); }
+#linked-comments p + strong { margin-top: 6px; }
+
+.comparison-view {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.diff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 7px 13px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+.diff-toolbar svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.view-mode, #change-nav { display: flex; align-items: center; gap: 3px; }
+.view-mode { padding: 3px; background: var(--canvas); border-radius: 10px; }
+.diff-toolbar button { min-height: 31px; border: 0; gap: 7px; background: transparent; white-space: nowrap; }
+.view-mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 1px 3px #10121c26;
+}
+#change-nav { font-weight: 570; font-variant-numeric: tabular-nums; }
+#change-nav button { padding: 6px; }
+#change-nav button:disabled { opacity: .35; }
+@container (max-width: 470px) {
+  .diff-toolbar { padding: 5px; font-size: 12px; }
+  .view-mode button { padding-inline: 7px; }
+  .view-mode svg, .change-label { display: none; }
+}
+#inline-pane .added { color: light-dark(#184acb, #93bbff); text-decoration: underline wavy; }
+#inline-pane .removed { color: var(--danger); text-decoration: line-through; }
+@media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; }
+  .document-heading { flex-basis: 0; }
+  .topbar-actions { width: 100%; justify-content: flex-start; }
+}
+#comparison-status:empty { display: none; }
+@media (max-width: 360px) {
+  .topbar-actions { font-size: 12px; }
+  .topbar-actions > :is(button, a) { padding-inline: 7px; }
+}

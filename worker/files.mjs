@@ -25,6 +25,21 @@ export async function git(cwd, ...args) {
   return (await gitBytes(cwd, ...args)).toString('utf8')
 }
 
+export async function snapshotSource(canonical, file) {
+  if (path.basename(file) === '.git') return false
+  const info = await lstat(file)
+  if (info.isSymbolicLink()) {
+    const target = await readlink(file)
+    const resolved = await realpath(file).catch(() => null)
+    if (path.isAbsolute(target) || !isInside(canonical, path.resolve(path.dirname(file), target)) ||
+        !resolved || !isInside(canonical, resolved)) {
+      // The snapshot must not reference live files or paths outside the worktree.
+      return false
+    }
+  }
+  return info.isDirectory() || info.isFile() || info.isSymbolicLink()
+}
+
 export async function copySources(source, destination) {
   const canonical = await realpath(source)
   await cp(canonical, destination, {
@@ -33,20 +48,7 @@ export async function copySources(source, destination) {
     errorOnExist: true,
     mode: constants.COPYFILE_FICLONE,
     verbatimSymlinks: true,
-    async filter(file) {
-      if (path.basename(file) === '.git') return false
-      const info = await lstat(file)
-      if (info.isSymbolicLink()) {
-        const target = await readlink(file)
-        const resolved = await realpath(file).catch(() => null)
-        if (path.isAbsolute(target) || !isInside(canonical, path.resolve(path.dirname(file), target)) ||
-            !resolved || !isInside(canonical, resolved)) {
-          // The snapshot must not reference live files or paths outside the worktree.
-          return false
-        }
-      }
-      return info.isDirectory() || info.isFile() || info.isSymbolicLink()
-    }
+    filter: (file) => snapshotSource(canonical, file)
   })
 }
 

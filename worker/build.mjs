@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { compileDocument } from './compile.mjs'
@@ -9,7 +11,7 @@ import { detectTools } from './tools.mjs'
 
 let toolchain
 
-export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}) {
+export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}, { diffBase, prepare } = {}) {
   const { engine: engineSetting = 'auto', useLatexmk = true, texBinDir = '' } = settings
   const folder = texBinDir.trim()
   const extraDir = folder.startsWith('~/') ? path.resolve(os.homedir(), folder.slice(2)) : folder
@@ -22,11 +24,23 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
   try {
     await mkdir(base, { recursive: true, mode: 0o700 })
     await copySources(source, snapshot)
-    if (toolchain?.extraDir !== extraDir) toolchain = { extraDir, result: detectTools(extraDir) }
+    if (prepare) await prepare(snapshot)
+    // Inline builds are on demand. Retry discovery after installing latexdiff.
+    if (diffBase || toolchain?.extraDir !== extraDir) toolchain = { extraDir, result: detectTools(extraDir) }
     const { tools, dirs, tex } = await toolchain.result
     const engine = await chooseEngine(root, engineSetting)
+    if (diffBase) {
+      if (!tools.latexdiff) throw new Error('Install latexdiff or configure the TeX bin folder to use Inline diff.')
+      const { stdout } = await promisify(execFile)(tools.latexdiff, ['--flatten', diffBase, root], {
+        cwd: path.dirname(root), env: { ...process.env, PATH: dirs.join(path.delimiter) },
+        encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 60000, signal
+      }).catch((error) => {
+        throw new Error(error.killed ? 'latexdiff timed out.' : 'latexdiff could not compare these sources.', { cause: error })
+      })
+      await writeFile(root, stdout)
+    }
     const run = await compileDocument({
-      root, engine, tools, tex, searchDirs: dirs, outDir: output, useLatexmk,
+      root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output, useLatexmk,
       shellEscape: false, trustProjectLatexmkrc: false, signal
     })
     const issues = run.issues.slice(0, 100).map((issue) => {
@@ -48,5 +62,34 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
   } catch (error) {
     await rm(base, { recursive: true, force: true })
     throw error
+  }
+}
+
+const previews = new WeakMap()
+
+export function inlinePreview(session, proposal, capture) {
+  if (!previews.has(capture)) {
+    const build = buildPreview(session, proposal, capture).catch((error) => {
+      previews.delete(capture)
+      throw error
+    })
+    previews.set(capture, build)
+  }
+  return previews.get(capture)
+}
+
+async function buildPreview(session, proposal, capture) {
+  const baseline = await session.revision(proposal.revision)
+  const directory = path.dirname(capture.snapshot)
+  const { revision, error } = await buildSnapshot(
+    directory, capture.snapshot, session.root, session.signal, session.settings, { diffBase: baseline.root }
+  )
+  if (!revision) throw new Error('Could not compile the latexdiff preview. ' + error)
+  const pdf = path.join(directory, 'inline.pdf')
+  try {
+    await rename(revision.pdf, pdf)
+    return pdf
+  } finally {
+    await rm(path.dirname(revision.snapshot), { recursive: true, force: true })
   }
 }

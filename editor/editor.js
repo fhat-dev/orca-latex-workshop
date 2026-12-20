@@ -279,7 +279,7 @@ openBrowser.addEventListener('click', async () => {
   openBrowser.disabled = true
   try {
     // Prepare the URL ahead of this click so Orca gets the external-open request in its gesture.
-    const result = await orca.shell.openExternal(new URL('embedpdf-review', entry.url).href)
+    const result = await orca.shell.openExternal(entry.url)
     feedback.textContent = result.opened ? '' : 'Browser opening was cancelled.'
   } catch (error) {
     feedback.textContent = error.message
@@ -336,7 +336,9 @@ async function startEditor() {
       syntaxHighlighting(dark ? oneDarkHighlightStyle : defaultHighlightStyle)
     ]
   }
-  const separator = doc.value.includes('\r\n') ? '\r\n' : '\n'
+  const separatorOf = (text) => text.includes('\r\n') ? '\r\n' : '\n'
+  const separatorSlot = new Compartment()
+  let separator = separatorOf(doc.value)
   let replacing = false
   const view = new EditorView({
     parent: $('editor'),
@@ -344,7 +346,7 @@ async function startEditor() {
       doc: doc.value,
       extensions: [
         basicSetup, StreamLanguage.define(stex), indentUnit.of('  '), EditorView.lineWrapping,
-        EditorState.lineSeparator.of(separator), themeSlot.of(theme()),
+        separatorSlot.of(EditorState.lineSeparator.of(separator)), themeSlot.of(theme()),
         EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
         EditorView.updateListener.of(({ docChanged, state }) => {
@@ -356,6 +358,18 @@ async function startEditor() {
   sourceView = view
   orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
   doc.onReplace((text) => {
+    // An accepted proposal can change only line endings. Adopt them, or the next keystroke
+    // would write the old endings back over the reviewed file.
+    const nextSeparator = separatorOf(text)
+    if (nextSeparator !== separator) {
+      separator = nextSeparator
+      replacing = true
+      try {
+        view.dispatch({ effects: separatorSlot.reconfigure(EditorState.lineSeparator.of(separator)) })
+      } finally {
+        replacing = false
+      }
+    }
     const current = view.state.doc.toString()
     const next = text.replace(/\r\n?/g, '\n')
     if (current === next) return

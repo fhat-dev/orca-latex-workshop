@@ -2,6 +2,11 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { git, isInside } from './files.mjs'
 
+export function canAccept(proposal, captureId) {
+  return Boolean(captureId && proposal.status === 'ready' && proposal.capture?.id === captureId &&
+    !proposal.delivery && !proposal.queued?.length && !proposal.error && !proposal.acceptanceUncertain)
+}
+
 const comparisons = new WeakMap()
 const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
@@ -54,8 +59,7 @@ function position(session, revision, file, lines) {
   return session.syncFor(revision).forwardChanged(absolute, lines)
 }
 
-export async function proposalComparison(session, proposal, frozen, change) {
-  const baseline = await session.revision(proposal.revision)
+function comparisonFiles(session, frozen) {
   const { capture } = frozen
   if (!comparisons.has(capture)) {
     comparisons.set(capture, parseComparison(session.workspace.path, frozen.patch).catch((error) => {
@@ -63,12 +67,62 @@ export async function proposalComparison(session, proposal, frozen, change) {
       throw error
     }))
   }
-  const files = await comparisons.get(capture)
+  return comparisons.get(capture)
+}
+
+export async function commentChanges(session, frozen, results) {
+  const files = await comparisonFiles(session, frozen)
+  const edits = []
+  for (const { id, edit } of results) {
+    if (!edit) continue
+    const file = files.findIndex(({ file }) => file === edit.file)
+    const hunk = files[file]?.hunks.findIndex((hunk) => hunk[edit.side].includes(edit.line))
+    if (hunk >= 0) edits.push({ id, file, hunk })
+  }
+  return edits
+}
+
+// Results are in conversation order. Keep the last link to each hunk in a thread,
+// without merging independent comments that happen to refer to the same lines.
+export function threadEdits({ edits = [], turns = [] }) {
+  const parents = new Map(turns.map(({ id, parent }) => [id, parent]))
+  const latest = new Map()
+  for (const edit of edits) {
+    const thread = parents.get(edit.id) ?? edit.id
+    latest.set(`${thread}/${edit.file}/${edit.hunk}`, edit)
+  }
+  return [...latest.values()]
+}
+
+function linkedComment(session, frozen, id) {
+  const turn = frozen.turns?.find((item) => item.id === id)
+  const comment = session.comments.find((item) => item.id === (turn?.parent ?? id))
+  return { turn, comment }
+}
+
+function originalAnchor(session, frozen, change, baseline) {
+  const links = threadEdits(frozen).filter(({ file, hunk }) => file === change.file && hunk === change.hunk)
+  // Only the original PDF has the same coordinates as the reviewer's annotation.
+  if (links.length !== 1) return null
+  const { comment } = linkedComment(session, frozen, links[0].id)
+  if (!comment?.rect || comment.revision !== baseline.id) return null
+  return { page: comment.page, boxes: [comment.rect], anchor: 'comment' }
+}
+
+export async function proposalComparison(session, proposal, frozen, change) {
+  const baseline = await session.revision(proposal.revision)
+  const { capture } = frozen
+  const files = await comparisonFiles(session, frozen)
   if (!change) return {
     root: session.root,
+    threads: threadEdits(frozen).flatMap(({ id, file, hunk }) => {
+      const { turn, comment } = linkedComment(session, frozen, id)
+      const reply = frozen.replies?.find((item) => item.id === id)
+      return comment ? [{ file, hunk, page: comment.page, body: turn?.body ?? comment.body, reply: reply?.text }] : []
+    }),
     baseline: baseline.id,
     accepted: proposal.status === 'accepted' && proposal.capture?.id === capture.id,
-    canAccept: proposal.status === 'ready' && proposal.capture?.id === capture.id,
+    canAccept: canAccept(proposal, capture.id),
     files: files.map(({ file, added, removed, hunks }) => ({
       file, added, removed, hunks: hunks.map(({ removed, added }) => ({
         originalLine: removed[0] ?? null, proposedLine: added[0] ?? null
@@ -78,11 +132,12 @@ export async function proposalComparison(session, proposal, frozen, change) {
   const file = files[change.file]
   const hunk = file?.hunks[change.hunk]
   if (!hunk) return null
-  const [original, proposed] = await Promise.all([
+  const [matched, proposed] = await Promise.all([
     position(session, baseline, file.file, hunk.removed),
     position(session, capture, file.file, hunk.added)
   ])
+  const original = matched ?? originalAnchor(session, frozen, change, baseline)
   const limit = 64_000
   const diff = [hunk.heading, ...hunk.lines].join('\n')
-  return { original, proposed, diff: diff.slice(0, limit), truncated: diff.length > limit }
+  return { file: file.file, original, proposed, diff: diff.slice(0, limit), truncated: diff.length > limit }
 }

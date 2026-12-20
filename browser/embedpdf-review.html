@@ -8,14 +8,13 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="icon-button back" href="./" aria-label="Back to LaTeX Review" title="Back to LaTeX Review">←</a>
     <div class="document-heading">
       <h1>PDF Review</h1>
       <span id="document"></span>
     </div>
     <div class="topbar-actions">
       <div id="status" role="status" data-kind="loading">Loading preview…</div>
-      <button id="latest" type="button" hidden>Latest PDF</button>
+      <button id="latest" type="button" hidden>Back to live PDF</button>
       <button id="rebuild" type="button" title="Rebuild from saved files">Rebuild</button>
     </div>
   </header>
@@ -23,29 +22,59 @@
   <main>
     <section id="embedpdf" aria-label="PDF preview"></section>
     <div id="viewer-notices"></div>
-    <aside id="comments-panel" aria-label="Review comments">
+    <aside id="comments-panel" aria-label="Review">
       <div class="sidebar-header">
-        <h2>Comments</h2><span id="comment-count" hidden></span>
+        <h2>
+          <button id="review-toggle" type="button" aria-expanded="true" aria-controls="review-content" title="Collapse review">
+            <svg aria-hidden="true" viewBox="0 0 20 20"><path d="m8 5 5 5-5 5"/></svg>
+            Review
+          </button>
+        </h2>
+        <span id="comment-count" hidden></span>
+        <button type="button" id="resolved-toggle" aria-pressed="false" hidden></button>
       </div>
-      <div class="sidebar-content">
-        <form id="comment" hidden>
-          <label for="body">New comment</label>
-          <blockquote id="draft-anchor"></blockquote>
-          <textarea id="body" placeholder="What should change?" required maxlength="8000" rows="3"></textarea>
-          <div class="form-actions">
-            <button id="cancel" class="quiet" type="button">Cancel</button>
-            <button class="primary" type="submit">Save comment</button>
-          </div>
-        </form>
-        <p id="feedback" role="status"></p>
-        <p id="empty" hidden>Select text or mark an area to start a comment.</p>
-        <ul id="comments"></ul>
+      <div id="review-content">
+        <div id="undo-delete" role="status" hidden>
+          <span></span><button type="button">Undo</button>
+        </div>
+        <section id="review-batch" aria-label="Review batch" hidden></section>
+        <div class="sidebar-content">
+          <form id="comment" hidden>
+            <label for="body">New comment</label>
+            <blockquote id="draft-anchor"></blockquote>
+            <textarea id="body" placeholder="What should change?" required maxlength="8000" rows="3"></textarea>
+            <div class="form-actions">
+              <button id="cancel" class="quiet" type="button">Cancel</button>
+              <button class="primary" type="submit">Save comment</button>
+            </div>
+          </form>
+          <p id="feedback" role="status"></p>
+          <p id="empty" hidden>Select text or mark an area to start a comment.</p>
+          <ul id="comments"></ul>
+          <details id="retained" hidden><summary>Saved review worktrees</summary><div></div></details>
+        </div>
         <form id="send-comments" hidden>
-          <label for="review-agent">Review agent</label>
-          <select id="review-agent" required></select>
-          <button class="primary" type="submit">Send selected comments</button>
+          <div class="send-context">
+            <label class="send-picker">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17 3 21V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7Z M8 8h8M8 12h5"/></svg>
+              <select id="send-mode" aria-label="Comments to send">
+                <option value="new">All new comments</option>
+                <option value="page">New on this page</option>
+                <option value="manual">Select manually</option>
+              </select>
+            </label>
+            <label class="send-picker agent-picker">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8ZM19 2v6m-3-3h6"/></svg>
+              <select id="review-agent" aria-label="Review agent" required></select>
+            </label>
+          </div>
+          <span id="selected-count" role="status"></span>
+          <button class="primary" type="submit" aria-describedby="selected-count">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m21 3-7 18-4-8-8-4 19-6ZM10 13 21 3"/></svg>
+            <span id="send-label">Send to agent</span>
+            <span id="send-count" aria-hidden="true"></span>
+          </button>
         </form>
-        <section id="review-proposals" aria-label="Proposals"></section>
       </div>
     </aside>
   </main>

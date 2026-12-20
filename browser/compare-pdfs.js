@@ -6,6 +6,12 @@ const revisionPath = `${encodeURIComponent(proposal ?? '')}/${encodeURIComponent
 const comparisonRoute = `proposal-comparison/${revisionPath}`
 let files
 let panes
+let inlinePane
+let currentChange
+let threads
+let steps
+let index = 0
+const viewed = new Set()
 let updates = Promise.resolve()
 
 async function request(route, input) {
@@ -59,7 +65,9 @@ async function reveal(pane, target, color) {
   }
   const page = target.page - 1
   pane.stage.reveal(page, { rect: toRect(target.boxes[0]), align: { y: .25 }, behavior: 'instant' })
-  pane.label.textContent = `Page ${target.page} · source line ${target.line}`
+  pane.label.textContent = target.anchor === 'comment'
+    ? `Page ${target.page} · commented area`
+    : `Page ${target.page} · source line ${target.line}`
   for (const box of target.boxes) {
     const { annotation } = await pane.annotations.create(page, {
       subtype: 'square', box: toRect(box), color, interiorColor: color, opacity: .2, strokeWidth: 1
@@ -85,23 +93,92 @@ function renderDiff(diff) {
 async function showChange() {
   $('build-error').hidden = true
   $('source-diff').hidden = true
+  const file = Number($('changed-file').value)
+  const hunk = Number($('changed-hunk').value)
+  index = steps.findIndex((step) => step.file === file && step.hunk === hunk)
+  $('position').textContent = `${index + 1} of ${steps.length}`
+  $('previous').disabled = index === 0
+  $('next').disabled = index === steps.length - 1
+  $('change-nav').hidden = false
+  const linked = $('linked-comments')
+  linked.replaceChildren()
+  for (const thread of threads.filter((item) => item.file === file && item.hunk === hunk)) {
+    const card = document.createElement('section')
+    card.className = 'thread-result'
+    for (const [label, text] of [[`Comment · Page ${thread.page}`, thread.body], ['Agent reply', thread.reply]]) {
+      if (!text) continue
+      const heading = document.createElement('strong')
+      heading.className = 'thread-label'
+      heading.textContent = label
+      const body = document.createElement('p')
+      body.textContent = text
+      card.append(heading, body)
+    }
+    linked.append(card)
+  }
+  linked.parentElement.scrollTop = 0
+  $('change-notice').textContent = 'Loading change…'
   if (!$('changed-hunk').value) {
     $('change-notice').textContent = 'No line changes to locate in the PDF.'
-    await Promise.all(Object.values(panes).map((pane) => reveal(pane, null)))
+    currentChange = null
+    await locateChange()
+    viewed.add(index)
     return
   }
-  const file = $('changed-file').value
-  const hunk = $('changed-hunk').value
   const change = await (await request(`${comparisonRoute}/${file}/${hunk}`)).json()
   renderDiff(change.diff)
   $('change-notice').textContent = change.truncated ? 'Download the patch to see the rest of this change.' : ''
+  currentChange = change
+  await locateChange()
+  viewed.add(index)
+}
+
+async function locateChange() {
+  if (!$('inline-pane').hidden) {
+    const target = currentChange?.proposed ?? currentChange?.original
+    if (inlinePane && target) {
+      const page = Math.min(target.page, inlinePane.stage.getPageCount())
+      inlinePane.stage.goToPage(page - 1, { behavior: 'instant' })
+    }
+    return
+  }
   await Promise.all([
-    reveal(panes.original, change.original, '#bd4149'),
-    reveal(panes.proposed, change.proposed, '#218560')
+    reveal(panes.original, currentChange?.original, '#bd4149'),
+    reveal(panes.proposed, currentChange?.proposed, '#218560')
   ])
 }
 
-function chooseFile() {
+function setupModes(EmbedPDF) {
+  let loading = false
+  function select(inline) {
+    $('side-panes').hidden = inline
+    $('inline-pane').hidden = !inline
+    $('side-mode').setAttribute('aria-pressed', String(!inline))
+    $('inline-mode').setAttribute('aria-pressed', String(inline))
+    queueUpdate(locateChange)
+  }
+  $('side-mode').onclick = () => select(false)
+  $('inline-mode').disabled = false
+  $('inline-mode').onclick = async () => {
+    select(true)
+    if (inlinePane || loading) return
+    loading = true
+    $('build-error').hidden = true
+    try {
+      inlinePane = await openPane(EmbedPDF, 'inline', `proposal-inline/${revisionPath}`)
+      if (!$('inline-pane').hidden) queueUpdate(locateChange)
+    } catch (error) {
+      if (!$('inline-pane').hidden) {
+        select(false)
+        report(error)
+      }
+    } finally {
+      loading = false
+    }
+  }
+}
+
+function chooseFile(initialHunk = null) {
   const file = files[Number($('changed-file').value)]
   $('file-stats').textContent = file.added === null ? 'Binary change' : `+${file.added} additions · −${file.removed} deletions`
   $('changed-hunk').replaceChildren(...file.hunks.map(({ originalLine, proposedLine }, index) => {
@@ -111,17 +188,36 @@ function chooseFile() {
     ].filter(Boolean)
     return new Option(locations.join(' → '), String(index))
   }))
+  if (initialHunk !== null && file.hunks[initialHunk]) $('changed-hunk').value = String(initialHunk)
   $('change-picker').hidden = !file.hunks.length
   return showChange()
 }
 
 function queueUpdate(action) {
-  updates = updates.then(action).catch(report)
+  updates = updates.then(action).catch((error) => {
+    $('change-notice').textContent = 'Could not display this change.'
+    report(error)
+  })
 }
 
-$('accept').addEventListener('click', () => $('accept-dialog').showModal())
+function move(offset) {
+  queueUpdate(() => {
+    const step = steps[index + offset]
+    if (!step) return
+    $('changed-file').value = String(step.file)
+    return chooseFile(step.hunk)
+  })
+}
+
+$('previous').addEventListener('click', () => move(-1))
+$('next').addEventListener('click', () => move(1))
+$('accept').addEventListener('click', () => {
+  $('scope').textContent = `This applies the entire proposal across ${files.length} ${files.length === 1 ? 'file' : 'files'}. You’ve opened ${viewed.size} of ${steps.length} changes in this view.`
+  $('accept-dialog').showModal()
+})
 $('apply').addEventListener('click', async () => {
   $('apply').disabled = true
+  $('apply').textContent = 'Checking saved files…'
   $('build-error').hidden = true
   try {
     await request('accept', { id: proposal, capture })
@@ -130,6 +226,7 @@ $('apply').addEventListener('click', async () => {
   } catch (error) {
     report(error)
   } finally {
+    $('apply').textContent = 'Apply patch'
     $('apply').disabled = false
     $('accept-dialog').close()
   }
@@ -149,17 +246,25 @@ try {
     openPane(EmbedPDF, 'proposed', `proposal-pdf/${revisionPath}`)
   ])
   panes = { original, proposed }
+  setupModes(EmbedPDF)
   $('accept').hidden = !metadata.canAccept
   if (metadata.accepted) $('comparison-status').textContent = 'Accepted'
   files = metadata.files
+  threads = metadata.threads ?? []
+  // A binary or mode-only file still needs a stop in the review.
+  steps = files.flatMap(({ hunks }, file) =>
+    Array.from({ length: Math.max(1, hunks.length) }, (_, hunk) => ({ file, hunk })))
   if (files.length) {
     const file = $('changed-file')
     file.replaceChildren(...files.map(({ file }, index) => new Option(file, String(index))))
-    file.value = String(Math.max(0, files.findIndex(({ hunks }) => hunks.length)))
+    const linkedFile = params.get('file')
+    const linkedHunk = params.get('hunk')
+    const hasLinkedFile = linkedFile !== null && /^\d+$/.test(linkedFile) && files[Number(linkedFile)]
+    file.value = hasLinkedFile ? String(Number(linkedFile)) : '0'
     file.disabled = false
     file.addEventListener('change', () => queueUpdate(chooseFile))
     $('changed-hunk').addEventListener('change', () => queueUpdate(showChange))
-    await chooseFile()
+    await chooseFile(hasLinkedFile && linkedHunk !== null && /^\d+$/.test(linkedHunk) ? Number(linkedHunk) : null)
   }
 } catch (error) {
   report(error)
