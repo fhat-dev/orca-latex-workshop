@@ -4,14 +4,14 @@
   "execution": "trusted-worker",
   "id": "latex-workshop",
   "name": "LaTeX Workshop",
-  "version": "0.2.3",
-  "description": "Review your LaTeX paper with an Orca agent: comment on text or areas of the compiled PDF, the agent replies and proposes edits, and you compare them side by side or as a latexdiff before accepting. Its .tex editor rebuilds on save, lists build errors you can click, and opens a live PDF preview in your browser.",
+  "version": "0.2.4",
+  "description": "A LaTeX compiler for Orca: a .tex editor that builds with pdfLaTeX, XeLaTeX or LuaLaTeX on save, with clickable build errors and a live PDF preview in your browser. Plus AI review: comment on the PDF, an Orca agent replies and proposes edits, and you compare them side by side or with latexdiff before accepting.",
   "repository": "https://github.com/fhat-dev/orca-latex-workshop",
   "license": "MIT",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "A LaTeX paper compared side by side before and after an agent's edits, above the same changes marked up inline with latexdiff."
+    "alt": "Compile LaTeX in Orca, review with AI: an agent's reply to a comment on the PDF, above its edit marked up by latexdiff."
   },
   "screenshots": [
     {

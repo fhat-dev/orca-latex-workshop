@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/cover.png" alt="A LaTeX paper compared side by side before and after an agent's edits, above the same changes marked up inline with latexdiff." width="880">
+  <img src="assets/cover.png" alt="Compile LaTeX in Orca, review with AI: an agent's reply to a comment on the PDF, above its edit marked up by latexdiff." width="880">
 </p>
 
 ## Why
