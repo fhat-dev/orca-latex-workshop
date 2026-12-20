@@ -6,20 +6,42 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 
+/**
+ * Where to look for Orca's CLI, most specific first; the last entry is a bare name for PATH.
+ * Plugin workers run on Orca's own executable (ELECTRON_RUN_AS_NODE), so the CLI Orca ships in
+ * resources/bin sits beside `execPath` wherever Orca is installed. On Windows this is the native
+ * orca.exe, never orca.cmd: cmd.exe reparses arguments and can execute text inside a prompt.
+ * On Linux the CLI is orca-ide, because a bare `orca` is usually the GNOME screen reader.
+ */
+export function cliCandidates({ platform = process.platform, env = process.env, execPath = process.execPath, home = os.homedir() } = {}) {
+  const p = platform === 'win32' ? path.win32 : path.posix
+  const candidates = env.ORCA_CLI_COMMAND ? [env.ORCA_CLI_COMMAND] : []
+  if (platform === 'darwin') {
+    const app = /^(.*?\.app)\//.exec(execPath)?.[1]
+    if (app) candidates.push(p.join(app, 'Contents', 'Resources', 'bin', 'orca'))
+    candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca', p.join(home, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin', 'orca'), 'orca')
+  } else if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || p.join(home, 'AppData', 'Local')
+    candidates.push(p.join(p.dirname(execPath), 'resources', 'bin', 'orca.exe'), p.join(local, 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'))
+    for (const programs of [env.ProgramFiles, env['ProgramFiles(x86)']]) {
+      if (programs) candidates.push(p.join(programs, 'Orca', 'resources', 'bin', 'orca.exe'))
+    }
+    candidates.push('orca.exe')
+  } else {
+    candidates.push(p.join(p.dirname(execPath), 'resources', 'bin', 'orca-ide'), '/opt/Orca/resources/bin/orca-ide', 'orca-ide')
+  }
+  return [...new Set(candidates)]
+}
+
+let resolvedCli
 async function cliPath() {
-  if (process.env.ORCA_CLI_COMMAND) return process.env.ORCA_CLI_COMMAND
-  if (process.platform === 'darwin') {
-    const bundled = '/Applications/Orca.app/Contents/Resources/bin/orca'
-    if (await access(bundled).then(() => true, () => false)) return bundled
-    return 'orca'
+  if (resolvedCli) return resolvedCli
+  const candidates = cliCandidates()
+  for (const candidate of candidates.slice(0, -1)) {
+    // ORCA_CLI_COMMAND may be a bare command name; only check absolute paths on disk.
+    if (!path.isAbsolute(candidate) || await access(candidate).then(() => true, () => false)) return (resolvedCli = candidate)
   }
-  if (process.platform === 'win32') {
-    const bundled = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'),
-      'Programs', 'Orca', 'resources', 'bin', 'orca.exe')
-    if (await access(bundled).then(() => true, () => false)) return bundled
-    return 'orca.exe'
-  }
-  return 'orca-ide'
+  return (resolvedCli = candidates.at(-1))
 }
 
 export async function callOrca(workspace, ...args) {

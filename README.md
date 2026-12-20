@@ -11,7 +11,6 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5045b6" alt="MIT licence"></a>
   <img src="https://img.shields.io/badge/Orca-%E2%89%A5%201.4.259-5045b6" alt="Orca 1.4.259 or newer">
-  <img src="https://img.shields.io/badge/platform-macOS-5045b6" alt="macOS">
 </p>
 
 <p align="center">
