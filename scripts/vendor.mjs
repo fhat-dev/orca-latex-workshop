@@ -47,20 +47,43 @@ async function codemirror() {
   await writeFile(join(out, 'editor/vendor/NOTICE.txt'), notices.join('\n'))
 }
 
-// Follow embedpdf.js through its imports, workers and the PDFium .wasm, skipping source maps and types.
+// Chunks the review page never loads, which carry a binary as text: the inline engine (the page
+// uses the worker file) and its worker source as one big string.
+const unusedChunk = /^chunks\/(?:inline-transport|embedpdf-worker\.source)-[\w-]+\.js$/
+// A module that is a font, PDF or wasm file in base64 (the standard-14, signature and fallback
+// fonts, the stamp sheets, the PDF-form JavaScript sandbox). The page turns off the fallback fonts
+// and removes the signature, stamp and form tools, so it never imports them.
+const binarySignatures = ['AAEAAA', 'T1RUTw', 'd09GR', 'd09GMg', 'dHJ1ZQ', 'JVBERi', 'AGFzbQ']
+function embedsBinary(source) {
+  for (const [run] of source.matchAll(/[A-Za-z0-9+/]{16384,}={0,2}/g)) {
+    if (binarySignatures.some((signature) => run.startsWith(signature))) return true
+  }
+  return false
+}
+
+// Follow embedpdf.js through its imports, workers and the PDFium .wasm, skipping source maps,
+// types and the chunks above.
 async function embedpdf() {
   const dist = join(root, 'node_modules/@embedpdf/viewer/dist')
   const target = join(out, 'browser/vendor/embedpdf')
   const seen = new Set()
+  const skipped = new Set()
   const queue = ['embedpdf.js']
   const reference =
     /(?:from\s*|import\s*\(\s*|import\s+|new URL\(\s*|new Worker\(\s*)["'`]((?:\.{1,2}\/)?[\w./-]+\.(?:js|mjs|wasm|json))["'`]|["'`]((?:\.{1,2}\/)?[\w./-]+\.(?:wasm|json))["'`]/g
   while (queue.length) {
     const file = queue.pop()
-    if (seen.has(file)) continue
-    seen.add(file)
-    if (!file.endsWith('.js')) continue
+    if (seen.has(file) || skipped.has(file)) continue
+    if (!file.endsWith('.js')) {
+      seen.add(file)
+      continue
+    }
     const source = await readFile(join(dist, file), 'utf8')
+    if (unusedChunk.test(file.split(sep).join('/')) || embedsBinary(source)) {
+      skipped.add(file)
+      continue
+    }
+    seen.add(file)
     for (const match of source.matchAll(reference)) {
       for (const base of [dirname(file), '.']) {
         const next = relative(dist, resolve(dist, base, match[1] ?? match[2]))
@@ -79,9 +102,9 @@ async function embedpdf() {
   const pkg = JSON.parse(await readFile(join(dist, '../package.json'), 'utf8'))
   await writeFile(
     join(target, 'NOTICE.txt'),
-    `${pkg.name} ${pkg.version} (${pkg.license})\nFiles copied unmodified from the package's dist folder.\n\n${await licenseText(join(dist, '..'))}\n`,
+    `${pkg.name} ${pkg.version} (${pkg.license})\nFiles copied unmodified from the package's dist folder. Left out, as the review page never loads them: the inline engine, the base64 fonts, stamp sheets and the PDF-form JavaScript sandbox.\n\n${await licenseText(join(dist, '..'))}\n`,
   )
-  return seen.size
+  return { copied: seen.size, skipped: skipped.size }
 }
 
 async function files(dir, base = dir) {
@@ -112,5 +135,5 @@ if (check) {
   }
   console.log('Vendored files match a fresh build.')
 } else {
-  console.log(`Wrote editor/vendor/codemirror.mjs and ${count} EmbedPDF files to browser/vendor/embedpdf.`)
+  console.log(`Wrote editor/vendor/codemirror.mjs and ${count.copied} EmbedPDF files to browser/vendor/embedpdf, leaving out ${count.skipped}.`)
 }

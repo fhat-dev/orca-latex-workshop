@@ -805,6 +805,8 @@ try {
   EmbedPDF.init({
     target: $('embedpdf'),
     locale: 'en',
+    // The plugin doesn't ship EmbedPDF's Hebrew and Arabic fallback fonts; LaTeX PDFs embed theirs.
+    engine: { defaultFallbackFonts: false },
     theme: {
       light: { accent: '#5045b6', canvas: '#e8ebf2', surface: '#ffffff', border: '#dbe0eb' },
       dark: { accent: '#b6abff', canvas: '#141722', surface: '#202431', border: '#353c50' }

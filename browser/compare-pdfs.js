@@ -32,6 +32,8 @@ async function openPane(EmbedPDF, name, url) {
   const viewer = await new Promise((resolve) => EmbedPDF.init({
     target: $(name + '-view'),
     locale: 'en',
+    // The plugin doesn't ship EmbedPDF's Hebrew and Arabic fallback fonts; LaTeX PDFs embed theirs.
+    engine: { defaultFallbackFonts: false },
     theme: {
       light: { accent: '#5045b6', canvas: '#e8ebf2' },
       dark: { accent: '#b6abff', canvas: '#141722' }

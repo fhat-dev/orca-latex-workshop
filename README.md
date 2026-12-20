@@ -152,6 +152,6 @@ The CodeMirror bundle in `editor/vendor` and the EmbedPDF files in `browser/vend
 
 MIT licensed; see [LICENSE](LICENSE).
 
-The worker's compiler, TeX tool detection, diagnostics, SyncTeX parser and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2) by Shaked M. The editor uses [CodeMirror](https://codemirror.net) ([notices](editor/vendor/NOTICE.txt)). The PDF viewer is [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 ([notice](browser/vendor/embedpdf/NOTICE.txt)).
+The worker's compiler, TeX tool detection, diagnostics, SyncTeX parser and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2) by Shaked M. The editor uses [CodeMirror](https://codemirror.net) ([notices](editor/vendor/NOTICE.txt)). The PDF viewer is [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 without the chunks the review page never loads (its built-in fonts, stamp sheets, inline engine and PDF-form script sandbox) ([notice](browser/vendor/embedpdf/NOTICE.txt)).
 
 LaTeX Workshop for Orca is an independent project. It is not affiliated with the LaTeX Workshop extension for Visual Studio Code, or with Orca or Stably.

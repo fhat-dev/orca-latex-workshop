@@ -1,5 +1,5 @@
 @embedpdf/viewer 3.8.0 (Apache-2.0)
-Files copied unmodified from the package's dist folder.
+Files copied unmodified from the package's dist folder. Left out, as the review page never loads them: the inline engine, the base64 fonts, stamp sheets and the PDF-form JavaScript sandbox.
 
 Copyright 2026 CloudPDF LTD
 
