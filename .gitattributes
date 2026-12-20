@@ -1,0 +1,4 @@
+# Third-party files are copied byte for byte by `npm run vendor`.
+browser/vendor/** -text -whitespace linguist-vendored
+editor/vendor/codemirror.mjs -text -whitespace linguist-vendored
+editor/vendor/NOTICE.txt -text linguist-vendored

@@ -84,9 +84,9 @@ export async function startServer(host, { openSource, review = reviewWorktrees()
       if (asset) return sendFile(response, new URL('../browser/' + asset[0], import.meta.url), asset[1])
       const sdk = /^embedpdf-sdk\/((?:[\w-]+\/)*[\w.-]+\.(js|wasm|json))$/.exec(route)
       if (sdk) {
-        const file = new URL('../node_modules/@embedpdf/viewer/dist/' + sdk[1], import.meta.url)
+        const file = new URL('../browser/vendor/embedpdf/' + sdk[1], import.meta.url)
         if (!(await stat(file).catch(() => null))?.isFile()) {
-          return json(response, 404, { error: 'EmbedPDF asset unavailable. Run npm ci in the plugin folder.' })
+          return json(response, 404, { error: 'EmbedPDF asset unavailable.' })
         }
         return sendFile(response, file, sdkTypes[sdk[2]])
       }

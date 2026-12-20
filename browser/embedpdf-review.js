@@ -840,5 +840,5 @@ try {
 } catch (error) {
   $('status').textContent = 'Preview unavailable'
   $('status').dataset.kind = 'error'
-  feedback('EmbedPDF could not load. Run npm ci in the plugin folder.', 'error')
+  feedback('EmbedPDF could not load. Reinstall the plugin.', 'error')
 }

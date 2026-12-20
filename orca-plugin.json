@@ -8,6 +8,38 @@
   "description": "Review a local worktree’s LaTeX PDF in an external browser.",
   "repository": "https://github.com/fhat-dev/orca-latex-workshop",
   "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "A LaTeX paper compared side by side before and after an agent's edits, above the same changes marked up inline with latexdiff."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshots/01-comment.png",
+      "alt": "A sentence selected in the compiled PDF, with a new comment about it in the review sidebar.",
+      "caption": "Comment on text or an area of the PDF"
+    },
+    {
+      "path": "assets/screenshots/02-replies.png",
+      "alt": "A review thread with the agent's reply and an expanded source diff of the edit it made.",
+      "caption": "Agent replies with linked edits"
+    },
+    {
+      "path": "assets/screenshots/03-side-by-side.png",
+      "alt": "The original and proposed PDFs side by side, with the changed sentence highlighted red and green.",
+      "caption": "Side-by-side PDF comparison"
+    },
+    {
+      "path": "assets/screenshots/04-inline-diff.png",
+      "alt": "A PDF marked up by latexdiff, with the removed claim struck through in red and the new text underlined in blue.",
+      "caption": "Inline latexdiff"
+    },
+    {
+      "path": "assets/screenshots/05-accept.png",
+      "alt": "Change 2 of 2 in the proposed PDF, beside the comment, the agent's reply and the source diff, with an Accept all changes button.",
+      "caption": "Review each change, then accept"
+    }
+  ],
   "engines": { "orca": ">=1.4.259" },
   "pluginApi": 1,
   "main": "worker/main.mjs",
@@ -70,8 +102,6 @@
   "capabilities": [
     { "kind": "settings:own" },
     { "kind": "workspace:read" },
-    { "kind": "workspace:write" },
-    { "kind": "workspace:create" },
-    { "kind": "agent:launch" }
+    { "kind": "workspace:write" }
   ]
 }

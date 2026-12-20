@@ -2,17 +2,11 @@
 
 Write LaTeX in Orca and review the compiled PDF in your default browser. Each review belongs to one local Git worktree and one TeX root.
 
-## Use it locally
+## Install
 
-Install Git, Node.js with npm, and a TeX distribution with pdfLaTeX, XeLaTeX, or LuaLaTeX. The plugin uses `latexmk` when it is available. Orca 1.4.259 or newer is required.
+Install Git and a TeX distribution with pdfLaTeX, XeLaTeX, or LuaLaTeX. The plugin uses `latexmk` when it is available. Orca 1.4.259 or newer is required, and reviews run on macOS (Windows and Linux are untested). The plugin ships everything it needs, so there is nothing to build after installing it from Orca's plugin catalog.
 
-```sh
-npm ci
-orca plugin validate . --json
-orca plugin dev load . --json
-```
-
-Review the permissions Orca prints and use its approval command to enable the plugin. Open a `.tex` file in a local Git worktree. The **LaTeX Review** editor view finds the main document and asks you to choose only when the root is ambiguous. **Compile** builds from saved files. Click the status light to open or close the build log. **Open in browser** opens the review directly and starts the first build if needed. Orca may ask to open the loopback address. The tab’s **Source** toggle opens Orca’s built-in editor.
+Orca asks you to approve the plugin before it runs. Open a `.tex` file in a local Git worktree. The **LaTeX Review** editor view finds the main document and asks you to choose only when the root is ambiguous. **Compile** builds from saved files. Click the status light to open or close the build log. **Open in browser** opens the review directly and starts the first build if needed. Orca may ask to open the loopback address. The tab’s **Source** toggle opens Orca’s built-in editor.
 
 - Save TeX files and their inputs in Orca to rebuild the PDF. The browser keeps its page and scroll position when a fresh PDF arrives. If a build fails, the last successful PDF stays visible. In Orca’s build log, click a diagnostic with a TeX file and line to jump there.
 - When the build log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If the tab is unavailable, choose an agent configured in Orca to start **LaTeX diagnosis · <file>** in the current worktree. Later builds can be sent to the same tab, and Workshop passes diagnostics and the log excerpt from its cache.
@@ -42,11 +36,27 @@ Try [examples/embedpdf-review.tex](examples/embedpdf-review.tex) for a multiline
 
 - Save your edits in Orca before accepting. Closing a review starts background cleanup. If a worktree has other changes, you can inspect it under **Saved review worktrees** and start a new review immediately.
 
+## What the plugin does on your machine
+
+LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading settings, listing workspaces and opening files. Everything else is listed here:
+
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
+- **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
+- **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.
+- **Network.** The browser review page is served on a private loopback address (`127.0.0.1`) with a random per-session key. The plugin makes no other network connections and collects no analytics.
+
 ## Development
 
+Install Node.js with npm, then load your checkout:
+
 ```sh
+npm ci
 node --test
 orca plugin check . --json
+orca plugin dev load . --json
 ```
 
-The worker’s compiler, TeX tool detection, diagnostics, SyncTeX parser, and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2). See the upstream [MIT notice](LICENSE) and [CodeMirror notices](editor/vendor/NOTICE.txt). The PDF viewer uses [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer) under Apache-2.0.
+The CodeMirror bundle in `editor/vendor` and the EmbedPDF files in `browser/vendor/embedpdf` are committed so the plugin runs without `npm`. After changing `editor/vendor/codemirror-entry.mjs` or a pinned version in `package.json`, run `npm run vendor` and commit the result. `npm run vendor -- --check` confirms the committed files match a fresh build.
+
+The worker’s compiler, TeX tool detection, diagnostics, SyncTeX parser, and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2). See the upstream [MIT notice](LICENSE) and [CodeMirror notices](editor/vendor/NOTICE.txt). The PDF viewer uses [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 ([notice](browser/vendor/embedpdf/NOTICE.txt)).
