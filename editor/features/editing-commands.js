@@ -5,7 +5,7 @@
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
 import { EditorSelection, indentUnit } from '../vendor/codemirror.mjs'
-import { documentEnd, enclosingPairs, mathModeAt, pairEnvironments, SECTION_LEVELS, sectionHeadings } from './latex-structure.js'
+import { documentEnd, enclosingPairs, mathModeAt, pairEnvironments, SECTION_LEVELS, sectionHeadings, VERBATIM } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
 
@@ -35,6 +35,10 @@ export function continueItem({ state, dispatch }) {
     if (!range.empty) return false
     const line = state.doc.lineAt(range.head)
     if (!ITEM_LINE.test(line.text) || line.text.slice(range.head - line.from).trim()) return false
+  }
+  const verbatim = pairEnvironments(state.doc.toString()).filter(({ kind, name }) => kind === 'env' && VERBATIM.has(name))
+  for (const range of state.selection.ranges) {
+    if (verbatim.some(({ open, close }) => open.to <= range.head && (!close || range.head <= close.from))) return false
   }
   dispatch(state.update(state.changeByRange((range) => {
     const line = state.doc.lineAt(range.head)
@@ -91,9 +95,11 @@ export function closeEnvironment({ state, dispatch }) {
   if (state.readOnly) return false
   const pairs = pairEnvironments(state.doc.toString())
   let closed = false
+  const done = new Set()
   const spec = state.changeByRange((range) => {
     const pair = openEnvironmentAt(pairs, range.from)
-    if (!pair) return { range }
+    if (!pair || done.has(pair)) return { range }
+    done.add(pair)
     closed = true
     const beginLine = state.doc.lineAt(pair.open.from)
     const beginIndent = state.sliceDoc(beginLine.from, pair.open.from)
@@ -252,38 +258,56 @@ export function toggleFont(text, math = text) {
   return ({ state, dispatch }) => {
     if (state.readOnly) return false
     const doc = state.doc.toString()
-    dispatch(state.update(state.changeByRange((range) => {
+    const edits = []
+    // Several cursors inside the same `\name{…}` unwrap it once; overlapping edits are skipped.
+    const claim = (edit) => {
+      const clash = edits.find((other) => edit.from < other.to && other.from < edit.to ||
+        (edit.from === edit.to && other.from === other.to && edit.from === other.from))
+      if (clash) return clash.from === edit.from && clash.to === edit.to ? clash : null
+      edits.push(edit)
+      return edit
+    }
+    // Each plan maps the old selection range to its new one once all edits are applied.
+    const plans = state.selection.ranges.map((range) => {
       const name = mathModeAt(doc, range.from) ? math : text
       const names = [...new Set([name, text, math])]
       if (range.empty) {
         for (const candidate of names) {
           const around = commandAround(doc, candidate, range.head)
           if (!around) continue
-          return {
-            changes: { from: around.from, to: around.to, insert: doc.slice(around.argFrom, around.argTo) },
-            range: EditorSelection.cursor(range.head - (around.argFrom - around.from))
-          }
+          const edit = claim({ from: around.from, to: around.to, insert: doc.slice(around.argFrom, around.argTo) })
+          if (!edit) return (changes) => EditorSelection.cursor(changes.mapPos(range.head))
+          return (changes) => EditorSelection.cursor(changes.mapPos(around.from, -1) + range.head - around.argFrom)
         }
         const head = `\\${name}{`
-        return { changes: { from: range.from, insert: head + '}' }, range: EditorSelection.cursor(range.from + head.length) }
+        const edit = claim({ from: range.from, to: range.from, insert: head + '}' })
+        if (!edit) return (changes) => EditorSelection.cursor(changes.mapPos(range.head))
+        return (changes) => EditorSelection.cursor(changes.mapPos(range.from, -1) + head.length)
       }
       const selected = doc.slice(range.from, range.to)
       for (const candidate of names) {
         const head = `\\${candidate}{`
         if (selected.startsWith(head) && matchingBrace(selected, head.length - 1) === selected.length - 1) {
           const inner = selected.slice(head.length, -1)
-          return {
-            changes: { from: range.from, to: range.to, insert: inner },
-            range: EditorSelection.range(range.from, range.from + inner.length)
+          claim({ from: range.from, to: range.to, insert: inner })
+          return (changes) => {
+            const from = changes.mapPos(range.from, -1)
+            return EditorSelection.range(from, from + inner.length)
           }
         }
       }
       const head = `\\${name}{`
-      return {
-        changes: [{ from: range.from, insert: head }, { from: range.to, insert: '}' }],
-        range: EditorSelection.range(range.from, range.to + head.length + 1)
-      }
-    }), { scrollIntoView: true, userEvent: 'input' }))
+      claim({ from: range.from, to: range.from, insert: head })
+      claim({ from: range.to, to: range.to, insert: '}' })
+      return (changes) => EditorSelection.range(changes.mapPos(range.from, -1), changes.mapPos(range.to, 1))
+    })
+    const changes = state.changes(edits)
+    dispatch(state.update({
+      changes,
+      selection: EditorSelection.create(plans.map((plan) => plan(changes)), state.selection.mainIndex),
+      scrollIntoView: true,
+      userEvent: 'input'
+    }))
     return true
   }
 }
@@ -411,8 +435,10 @@ export function shiftSections(step) {
       for (const heading of headings) {
         if (heading.from < from || heading.from > to || seen.has(heading.from)) continue
         seen.add(heading.from)
-        const level = Math.min(SECTION_LEVELS.length - 1, Math.max(0, heading.level + step))
-        if (level !== heading.level) changes.push({ from: heading.from + 1, to: heading.to, insert: SECTION_LEVELS[level] })
+        const level = heading.level + step
+        // Shift all or nothing, so a mixed selection keeps its relative levels.
+        if (level < 0 || level >= SECTION_LEVELS.length) return false
+        changes.push({ from: heading.from + 1, to: heading.to, insert: SECTION_LEVELS[level] })
       }
     }
     if (!changes.length) return false

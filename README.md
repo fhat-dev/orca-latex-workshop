@@ -103,7 +103,7 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 | `Cmd+L M` | Toggle the display math around the cursor between `\[…\]` and `equation*` (see **Display math toggle**); `equation` and `displaymath` also become `\[…\]` |
 | `Cmd+L A` | Select the content of the environment around the cursor; press again for the whole environment, then the enclosing one |
 | `Cmd+L H` | Select the section around the cursor, from its heading to the next heading of the same or a higher level; press again for the enclosing section |
-| `Cmd+L [`, `Cmd+L ]` | Promote or demote the sectioning commands on the selected lines (`\part` … `\subparagraph`), keeping `*` and short titles |
+| `Cmd+L [`, `Cmd+L ]` | Promote or demote the sectioning commands on the selected lines (`\part` … `\subparagraph`), keeping `*` and short titles; nothing changes if one is already at `\part` or `\subparagraph` |
 | `Cmd+L D` | Select the names in both `\begin{…}` and `\end{…}` of the environment around the cursor, to rename them together |
 | `Cmd+L O` | Add `% !TEX root = …` pointing to the review's main document at the top of this file, or update the one there |
 

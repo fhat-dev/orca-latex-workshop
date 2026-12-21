@@ -277,3 +277,18 @@ test('editing chords never clash with a plain binding in the editor setup', () =
     for (const key of keys) assert.ok(!prefixes.has(key), `${platform}: ${key} is both a binding and a chord prefix`)
   }
 })
+
+test('review round 1: several cursors, verbatim items, mixed promotes, redefinitions', () => {
+  const bold = commands.toggleFont('textbf', 'mathbf')
+  assert.equal(run(bold, 'x \\textbf{ab|cd|} y'), 'x ab|cd| y')
+  assert.equal(run(bold, 'x \\textbf{a|b} \\textbf{c|d} y'), 'x a|b c|d y')
+  assert.equal(run(bold, 'a| b|'), 'a\\textbf{|} b\\textbf{|}')
+  assert.equal(run(bold, '«a» \\textbf{b|}'), '«\\textbf{a}» b|')
+  assert.equal(run(commands.closeEnvironment, '\\begin{itemize}\n|\n|'), '\\begin{itemize}\n\\end{itemize}|\n|')
+  assert.equal(run(commands.continueItem, '\\begin{verbatim}\n\\item A|\n\\end{verbatim}'), null)
+  assert.equal(run(commands.continueItem, '\\begin{lstlisting}\n\\item A|'), null)
+  assert.equal(run(commands.shiftSections(-1), '«\\part{A}\n\\chapter{B}»'), null)
+  assert.equal(run(commands.shiftSections(1), '«\\section{A}\n\\subparagraph{B}»'), null)
+  assert.equal(sectionHeadings('\\renewcommand{\\section}{x}\n\\let\\subsection\\relax\n\\def\\paragraph{}\n\\section{Real}').length, 1)
+  assert.equal(run(commands.shiftSections(1), '\\renewcommand{\\section}{x}|'), null)
+})

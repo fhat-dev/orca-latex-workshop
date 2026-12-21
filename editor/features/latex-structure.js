@@ -5,7 +5,7 @@
 // verbatim-like environments, then reports environment delimiters, display math, braces, dollar
 // signs and command names with their offsets.
 
-const VERBATIM = new Set([
+export const VERBATIM = new Set([
   'verbatim', 'verbatim*', 'Verbatim', 'Verbatim*', 'BVerbatim', 'LVerbatim', 'lstlisting',
   'minted', 'comment', 'alltt', 'filecontents', 'filecontents*'
 ])
@@ -195,11 +195,18 @@ export function mathModeAt(text, pos) {
 }
 
 /** Sectioning commands: `{ level, name, star, from, to }`, `level` 0 for `\part` to 6 for `\subparagraph`. */
+const DEFINITIONS = new Set(['renewcommand', 'newcommand', 'providecommand', 'let', 'def', 'gdef', 'edef', 'xdef', 'DeclareRobustCommand', 'RenewDocumentCommand', 'NewDocumentCommand', 'ProvideDocumentCommand'])
+
 export function sectionHeadings(text) {
-  return lexLatex(text).flatMap((token) => {
+  const tokens = lexLatex(text)
+  return tokens.flatMap((token, index) => {
     if (token.type !== 'cmd') return []
     const level = SECTION_LEVELS.indexOf(token.name)
     if (level === -1) return []
+    // `\renewcommand{\section}`, `\let\section`, `{\section}`: a definition, not a heading.
+    const previous = tokens[index - 1]
+    if (previous?.type === 'lbrace' && !text.slice(previous.to, token.from).trim()) return []
+    if (previous?.type === 'cmd' && DEFINITIONS.has(previous.name) && !text.slice(previous.to, token.from).trim()) return []
     return [{ level, name: token.name, star: text[token.to] === '*', from: token.from, to: token.to }]
   })
 }
