@@ -4,7 +4,7 @@
 // `before`. `to` is always the cursor, since CodeMirror filters on the text from `from` to `to`;
 // `extend` is how many characters after the cursor an accepted option also replaces.
 // Options are plain objects; `snippet` marks a CodeMirror snippet template.
-import { AT_SHORTCUTS, CLASS_PACKAGES, COMMANDS, ENVIRONMENTS, PACKAGE_IMPLIES } from './latex-data.js'
+import { AT_SHORTCUTS, CLASS_PACKAGES, CLASSES, COMMANDS, ENVIRONMENTS, PACKAGE_IMPLIES, PACKAGES } from './latex-data.js'
 
 const CITE = /\\([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
 const PATH = /\\(input|include|subfile|includeonly|includestandalone|includegraphics|includepdf|bibliography|addbibresource|addglobalbib)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
@@ -24,6 +24,8 @@ const COMMAND = /(?<!\\)(?:\\\\)*\\([a-zA-Z@]*\*?)$/
 // `@` not inside a word or an e-mail address, and not `\@`.
 const AT = /(?<![\\@a-zA-Z0-9])@([^\s@]{0,3}|@)$/
 const CLOSERS = { '(': ')', '[': ']', '{': '}' }
+const GLOSSARY = /\\([gG]ls(?:pl|text|plural|first|desc|symbol|name|disp|link)?|GLS(?:pl)?|[aA]cr(?:short|long|full)(?:pl)?|[aA]c[sflp]?p?)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
+const PACKAGE = /\\(usepackage|RequirePackage|documentclass)(?:\[[^\]]*\])?\{([^{}]*)$/
 const REF = /\\([a-zA-Z]*ref|[cC]ref(?:range)?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 
 /** Labels defined in unsaved editor text, so a label typed a moment ago can be referenced. */
@@ -323,6 +325,19 @@ export function complete(before, after, data, extra = {}) {
       from: before.length - query.length - 1, to: before.length, filter: false,
       extend: closer && after.startsWith(closer) ? 1 : 0, options: atOptions(data, query)
     }
+  }
+  const glossary = GLOSSARY.exec(before)
+  if (glossary) {
+    const options = (data?.glossary ?? []).map(({ name, text, description }) => ({
+      label: name, type: 'variable', detail: text === name ? undefined : text, info: description || undefined
+    }))
+    return { from: before.length - glossary[2].length, to: before.length, options }
+  }
+  const pkg = PACKAGE.exec(before)
+  if (pkg) {
+    const names = pkg[1] === 'documentclass' ? CLASSES : [...new Set([...(data?.packages ?? []), ...PACKAGES])]
+    const { from } = lastItem(pkg[2], before.length)
+    return { from, to: before.length, options: names.map((name) => ({ label: name, type: 'namespace' })) }
   }
   const ref = REF.exec(before)
   if (ref && ref[1] !== 'href') {

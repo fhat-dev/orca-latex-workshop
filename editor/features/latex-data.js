@@ -483,3 +483,21 @@ export const AT_SHORTCUTS = {
   '!': '\\neq', '|': '\\mid', ':': '\\colon', ',': '\\nonumber', '^': '\\hat{${}}', '_': '\\bar{${}}',
   '(': '\\left( ${} \\right)', '[': '\\left[ ${} \\right]', '{': '\\left\\\\{ ${} \\right\\\\}'
 }
+
+/** Common packages offered after \usepackage{, besides those the project already loads. */
+export const PACKAGES = (
+  'amsmath amssymb amsthm amsfonts mathtools bm siunitx physics graphicx xcolor tikz pgfplots ' +
+  'hyperref cleveref url booktabs tabularx longtable multirow array caption subcaption float ' +
+  'wrapfig geometry fancyhdr setspace parskip titlesec enumitem microtype inputenc fontenc lmodern ' +
+  'fontspec unicode-math polyglossia babel csquotes biblatex natbib glossaries glossaries-extra ' +
+  'listings minted algorithm algpseudocode algorithm2e todonotes lipsum xspace etoolbox xparse ' +
+  'ifthen calc comment verbatim fancyvrb pdfpages pdflscape multicol appendix footmisc threeparttable ' +
+  'makecell diagbox colortbl soul ulem cancel nicefrac xfrac mhchem chemfig standalone subfiles import ' +
+  'tcolorbox mdframed framed hyphenat ragged2e luacode'
+).split(' ')
+
+/** Common document classes offered after \documentclass{. */
+export const CLASSES = (
+  'article report book letter beamer memoir amsart amsbook scrartcl scrreprt scrbook standalone ' +
+  'minimal IEEEtran llncs acmart elsarticle revtex4-2 moderncv tufte-handout'
+).split(' ')

@@ -444,3 +444,22 @@ test('@ shortcuts are off by default and can be extended', () => {
     console.warn = warn
   }
 })
+
+test('glossary, package and class names complete in their commands', () => {
+  const data = {
+    packages: ['mypkg'],
+    glossary: [{ name: 'tex', text: 'TeX', description: 'A typesetting system' }, { name: 'gpu', text: 'gpu', description: '' }]
+  }
+  const glossary = complete('\\Glspl{t', '}', data)
+  assert.equal(glossary.from, '\\Glspl{'.length)
+  assert.deepEqual(glossary.options, [
+    { label: 'tex', type: 'variable', detail: 'TeX', info: 'A typesetting system' },
+    { label: 'gpu', type: 'variable', detail: undefined, info: undefined }
+  ])
+  for (const text of ['\\gls{', '\\acrshort{', '\\ac{', '\\Acp{', '\\glsdesc[x]{']) assert.ok(complete(text, '', data).options.length, text)
+  const packages = complete('\\usepackage[utf8]{amsmath, my', '}', data)
+  assert.equal(packages.from, '\\usepackage[utf8]{amsmath, '.length)
+  assert.equal(packages.options[0].label, 'mypkg')
+  assert.ok(packages.options.some(({ label }) => label === 'hyperref'))
+  assert.ok(complete('\\documentclass[11pt]{', '', data).options.some(({ label }) => label === 'beamer'))
+})
