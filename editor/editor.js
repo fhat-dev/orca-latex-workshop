@@ -2,6 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
+import { renderLint } from './features/lint-log.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -116,6 +117,7 @@ function renderLog(state) {
   $('log-summary').textContent = 'No diagnostics for this build.'
   $('raw-log').hidden = !state.logTail
   $('output').textContent = state.logTail || ''
+  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line) })
   if (failed) toggleLog(true)
 }
 

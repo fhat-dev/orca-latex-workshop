@@ -1,0 +1,98 @@
+// Finds and runs the optional lint tools (chktex, lacheck, checkcites). They are looked up in
+// the same folders as the TeX tools, and a missing or failing tool never breaks a build.
+import { spawn } from 'node:child_process'
+import { access, constants } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { searchDirs } from '../tools.mjs'
+
+const isWindows = process.platform === 'win32'
+const SUFFIXES = isWindows ? ['.exe', '.bat', '.cmd'] : ['']
+const OUTPUT_LIMIT = 4 * 1024 * 1024
+export const TOOL_TIMEOUT_MS = 30_000
+
+/** The folder from the "Extra TeX bin folder" setting, or '' when unset or invalid. */
+export function extraBinDir(settings = {}) {
+  const folder = String(settings.texBinDir ?? '').trim()
+  const resolved = folder.startsWith('~/') ? path.resolve(os.homedir(), folder.slice(2)) : folder
+  return resolved && path.isAbsolute(resolved) ? resolved : ''
+}
+
+const cache = new Map()
+
+/** Absolute path of `name`, or null. Remembered per search folder; `fresh` searches again. */
+export async function findTool(name, extraDir = '', { fresh = false } = {}) {
+  const key = `${extraDir}\0${name}`
+  if (fresh || !cache.has(key)) {
+    cache.set(key, (async () => {
+      const dirs = await searchDirs(extraDir)
+      for (const dir of dirs) {
+        for (const suffix of SUFFIXES) {
+          const candidate = path.join(dir, name + suffix)
+          try {
+            await access(candidate, isWindows ? constants.F_OK : constants.X_OK)
+            return { path: candidate, dirs }
+          } catch {
+            // Not here.
+          }
+        }
+      }
+      return { path: null, dirs }
+    })())
+  }
+  return cache.get(key)
+}
+
+/**
+ * Runs a tool without a shell. Resolves with { code, stdout, stderr, timedOut }; never rejects
+ * for a non-zero exit, since lint tools use exit codes to say they found something.
+ */
+export function runTool(command, args, { cwd, env, signal, input, timeoutMs = TOOL_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    let child
+    try {
+      child = spawn(command, args, { cwd, env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
+    } catch (error) {
+      resolve({ code: -1, stdout, stderr: error.message, timedOut })
+      return
+    }
+    const limit = (text, chunk) => (text.length < OUTPUT_LIMIT ? text + chunk.toString('utf8') : text)
+    child.stdout.on('data', (chunk) => { stdout = limit(stdout, chunk) })
+    child.stderr.on('data', (chunk) => { stderr = limit(stderr, chunk) })
+    const kill = () => child.kill('SIGKILL')
+    const timer = setTimeout(() => {
+      timedOut = true
+      kill()
+    }, timeoutMs)
+    signal?.addEventListener('abort', kill, { once: true })
+    const done = (code, extra = '') => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', kill)
+      resolve({ code, stdout, stderr: stderr + extra, timedOut })
+    }
+    child.on('error', (error) => done(-1, error.message))
+    child.on('close', (code) => done(code ?? -1))
+    if (input !== undefined) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(input)
+    }
+  })
+}
+
+/** Worktree-relative path with `/`, or the absolute path when the file is outside the worktree. */
+export function projectPath(workspace, cwd, file) {
+  const absolute = path.resolve(cwd, file)
+  const relative = path.relative(workspace, absolute)
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return absolute
+  return relative.split(path.sep).join('/')
+}
+
+/** JavaScript (UTF-16) column for a 1-based byte column on a line of UTF-8 text. */
+export function charColumn(lineText, byteColumn) {
+  if (!Number.isSafeInteger(byteColumn) || byteColumn < 1 || typeof lineText !== 'string') return byteColumn
+  const bytes = Buffer.from(lineText, 'utf8')
+  return bytes.subarray(0, Math.min(byteColumn - 1, bytes.length)).toString('utf8').length + 1
+}

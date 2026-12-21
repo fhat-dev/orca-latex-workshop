@@ -85,6 +85,22 @@
         "default": "",
         "placeholder": "/Library/TeX/texbin",
         "maxLength": 500
+      },
+      {
+        "key": "lintChktex",
+        "title": "Lint with ChkTeX",
+        "description": "After each build, check the saved document and the files it inputs with ChkTeX. Warnings appear in the build log's Lint group.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "lintChktexArgs",
+        "title": "ChkTeX options",
+        "description": "Extra ChkTeX options, such as -n22 -n30 -e16 or -l path/to/chktexrc. Output and file options are ignored. A .chktexrc beside the main document is read too.",
+        "type": "string",
+        "default": "",
+        "placeholder": "-n22 -n30",
+        "maxLength": 500
       }
     ],
     "customEditors": [

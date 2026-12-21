@@ -64,6 +64,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| Lint with ChkTeX | Off | Checks the saved document and its inputs with ChkTeX after each build |
+| ChkTeX options | (none) | Extra ChkTeX options, such as `-n22 -n30`; output and file options are ignored |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -78,6 +80,14 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.
+
+</details>
+
+<details>
+<summary><strong>Lint and format</strong></summary>
+
+- Turn on **Lint with ChkTeX** to check the document after each build. ChkTeX reads the saved main document and the files it inputs, and its warnings appear under **Lint** in the build log, with file, line and column. Click one to jump there. A `.chktexrc` beside the main document is read too.
+- Lint warnings are included when you send a build to the diagnosis agent. If ChkTeX is not installed or fails, the Lint group says so and the build is unaffected.
 
 </details>
 
@@ -129,7 +139,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
 
-- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` on your saved files; it reads them and writes nothing. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.

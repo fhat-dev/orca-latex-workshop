@@ -42,7 +42,8 @@ export async function diagnoseBuild(session, { buildNumber, agent }, agents = or
     const inputFile = path.join(session.directory, 'diagnoses', `${randomUUID()}.json`)
     await writeJson(inputFile, {
       root: session.root, result: state.completedStatus, error: state.error,
-      diagnostics: issues, logTail: state.logTail
+      diagnostics: issues, logTail: state.logTail,
+      ...(state.lint?.issues.length ? { lint: state.lint.issues } : {})
     })
     const prompt = [
       `${current ? 'Continue diagnosing' : 'Diagnose'} the LaTeX build for ${session.root} in this worktree.`,

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LaTeX Review</title>
   <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./features/lint.css">
 </head>
 <body>
   <header class="review-toolbar" aria-label="PDF review toolbar">
@@ -43,6 +44,11 @@
     <p id="diagnosis-status" role="status"></p>
     <p id="log-summary">Compile to see the build log.</p>
     <ul id="issues" aria-label="Build diagnostics" hidden></ul>
+    <section id="lint" aria-label="Lint" hidden>
+      <div class="lint-heading"><h3 class="lint-title">Lint</h3></div>
+      <div class="lint-notes" role="status"></div>
+      <ul class="lint-issues" aria-label="Lint warnings" hidden></ul>
+    </section>
     <details id="raw-log" hidden>
       <summary>Raw TeX log (end)</summary>
       <pre id="output" tabindex="0" aria-label="Raw TeX output"></pre>

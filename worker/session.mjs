@@ -5,6 +5,7 @@ import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
 import { isInside, readJson, writeJson } from './files.mjs'
+import { startLint } from './lint/index.mjs'
 import { Conflict, activeProposal, cleanupRunning, newCommentIds, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
 import { createSynctex } from './synctex.mjs'
 
@@ -114,7 +115,8 @@ export class Session {
     return {
       status: this.status, completedStatus: this.completedStatus ?? null,
       buildNumber: this.buildNumber, durationMs: this.durationMs ?? null,
-      issues: this.issues, error: this.error ?? null, logTail: this.logTail ?? ''
+      issues: this.issues, error: this.error ?? null, logTail: this.logTail ?? '',
+      lint: this.lint ?? null
     }
   }
 
@@ -187,6 +189,8 @@ export class Session {
     this.building = true
     this.status = 'building'
     const started = Date.now()
+    const lint = startLint(this)
+    let built = null
     try {
       const { issues, error, revision, durationMs, logTail } = await buildSnapshot(
         path.join(this.directory, 'revisions'), this.workspace.path, this.root, this.signal, this.settings
@@ -205,6 +209,7 @@ export class Session {
           this.watchError = 'Could not clean up older PDF revisions: ' + error.message
         })
       }
+      built = revision
       this.status = revision ? 'ready' : 'failed'
     } catch (error) {
       this.error = error.message
@@ -213,6 +218,7 @@ export class Session {
       this.logTail = ''
       this.status = 'failed'
     } finally {
+      this.lint = await lint.finish(built).catch(() => null)
       this.building = false
       this.completedStatus = this.status
       this.buildNumber += 1
