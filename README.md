@@ -66,6 +66,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
 | Lint with ChkTeX | Off | Checks the saved document and its inputs with ChkTeX after each build |
 | ChkTeX options | (none) | Extra ChkTeX options, such as `-n22 -n30`; output and file options are ignored |
+| Lint with LaCheck | Off | Also checks the saved document and its inputs with LaCheck after each build |
 | Check citations | Off | Lists unused bibliography entries and undefined citations with checkcites after each successful build |
 | Report duplicate labels | Off | Shows every place a `\label` name is defined more than once |
 | Format .bib files on save | Off | Tidies a `.bib` file when you save it in Orca's editor |
@@ -93,6 +94,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 <summary><strong>Lint and format</strong></summary>
 
 - Turn on **Lint with ChkTeX** to check the document after each build. ChkTeX reads the saved main document and the files it inputs, and its warnings appear under **Lint** in the build log, with file, line and column. Click one to jump there. A `.chktexrc` beside the main document is read too.
+- Turn on **Lint with LaCheck** for a second checker. It overlaps with ChkTeX but also reports unmatched `\begin` and `\end`.
 - Turn on **Check citations** to run `checkcites` after each successful build. The Lint group lists citations missing from the bibliography, at the first place they are cited, and bibliography entries that are never cited, at their line in the `.bib` file.
 - Turn on **Report duplicate labels** to see each place a `\label` name is defined more than once, across the main document and the files it inputs. TeX only says that some labels are multiply defined. Commented-out labels and labels in `verbatim`-like environments are ignored.
 - Lint warnings are included when you send a build to the diagnosis agent. If a lint tool is not installed or fails, the Lint group says so and the build is unaffected.
@@ -149,7 +151,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
 
-- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` on your saved files and `checkcites` on the build output; both only read files. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` and `lacheck` on your saved files and `checkcites` on the build output; they only read files. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.

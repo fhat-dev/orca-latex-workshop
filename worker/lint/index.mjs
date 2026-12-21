@@ -5,6 +5,7 @@ import { indexProject } from '../project-index.mjs'
 import { runCheckcites } from './checkcites.mjs'
 import { runChktex } from './chktex.mjs'
 import { duplicateLabels } from './labels.mjs'
+import { runLacheck } from './lacheck.mjs'
 import { extraBinDir } from './tools.mjs'
 
 const MAX_ISSUES = 500
@@ -14,7 +15,8 @@ export function enabledLinters(settings = {}) {
   return {
     chktex: settings.lintChktex === true,
     checkcites: settings.lintCheckcites === true,
-    labels: settings.lintDuplicateLabels === true
+    labels: settings.lintDuplicateLabels === true,
+    lacheck: settings.lintLacheck === true
   }
 }
 
@@ -65,7 +67,8 @@ export function startLint(session) {
   const projectIndex = () => (index ??= indexProject({ root: context.workspace, rootFile: context.rootFile, signal: context.signal }))
   const sources = Promise.all([
     enabled.chktex && safely('ChkTeX', () => runChktex({ ...context, args: settings.lintChktexArgs ?? '' })),
-    enabled.labels && safely('The label check', async () => duplicateLabels(await projectIndex()))
+    enabled.labels && safely('The label check', async () => duplicateLabels(await projectIndex())),
+    enabled.lacheck && safely('LaCheck', () => runLacheck(context))
   ])
   return {
     async finish(revision) {

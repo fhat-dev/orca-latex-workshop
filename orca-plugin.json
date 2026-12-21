@@ -103,6 +103,13 @@
         "maxLength": 500
       },
       {
+        "key": "lintLacheck",
+        "title": "Lint with LaCheck",
+        "description": "After each build, also check the saved document and its inputs with LaCheck, which finds some problems ChkTeX misses, such as unmatched environments.",
+        "type": "boolean",
+        "default": false
+      },
+      {
         "key": "lintCheckcites",
         "title": "Check citations",
         "description": "After each successful build, list bibliography entries that are never cited and citations missing from the bibliography, using checkcites.",

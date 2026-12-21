@@ -315,3 +315,20 @@ test('lint fixes go to the diagnosis tab with the warnings and ask for edits', a
   registerLintRequests({ panels: { handle: (name, fn) => { assert.equal(name, 'lint.fix'); handler = fn } } }, sessions)
   await assert.rejects(handler({ key: 'missing', buildNumber: 2 }), /session expired/)
 })
+
+test('lacheck report becomes lint issues', async (t) => {
+  const { parseLacheck } = await import('../worker/lint/lacheck.mjs')
+  const workspace = path.resolve('/w')
+  const cwd = path.join(workspace, 'doc')
+  const stdout = '** ch/c:\n"ch/c.tex", line 1: Whitespace before punctation mark in "  ."\n"m2.tex", line 5: -> unmatched "\\begin{itemize}"\nnoise\n'
+  assert.deepEqual(parseLacheck(stdout, { workspace, cwd }).map(({ file, line, message }) => `${file}:${line} ${message}`), [
+    'doc/ch/c.tex:1 Whitespace before punctation mark in "  ."',
+    'doc/m2.tex:5 -> unmatched "\\begin{itemize}"'
+  ])
+  const tool = await findTool('lacheck', '')
+  if (!tool.path) return t.skip('lacheck is not installed')
+  const directory = await tempDir(t)
+  await writeFile(path.join(directory, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\end{document}\n')
+  const lint = await startLint({ settings: { lintLacheck: true }, workspace: { path: directory }, root: 'main.tex' }).finish(null)
+  assert.ok(lint.issues.some((issue) => issue.source === 'lacheck' && issue.file === 'main.tex' && issue.line === 3), JSON.stringify(lint))
+})
