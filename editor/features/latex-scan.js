@@ -247,3 +247,108 @@ export function cleanTeX(value) {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+// xcolor's base colours (always available).
+export const BASE_COLORS = {
+  red: [1, 0, 0], green: [0, 1, 0], blue: [0, 0, 1], cyan: [0, 1, 1], magenta: [1, 0, 1], yellow: [1, 1, 0],
+  black: [0, 0, 0], white: [1, 1, 1], gray: [0.5, 0.5, 0.5], darkgray: [0.25, 0.25, 0.25], lightgray: [0.75, 0.75, 0.75],
+  brown: [0.75, 0.5, 0.25], lime: [0.75, 1, 0], olive: [0.5, 0.5, 0], orange: [1, 0.5, 0], pink: [1, 0.75, 0.75],
+  purple: [0.75, 0, 0.25], teal: [0, 0.5, 0.5], violet: [0.5, 0, 0.5]
+}
+
+// [r, g, b] in 0–1 for an xcolor model and specification, or null.
+export function parseColor(model, spec) {
+  const values = spec.trim().split(/\s*[,\s]\s*/).filter(Boolean)
+  const numbers = values.map(Number)
+  const count = (n) => values.length === n && numbers.every((value) => Number.isFinite(value))
+  const unit = (list) => list.every((value) => value >= 0 && value <= 1) ? list : null
+  switch (model.trim()) {
+    case 'rgb': return count(3) ? unit(numbers) : null
+    case 'RGB': return count(3) && numbers.every((value) => value >= 0 && value <= 255) ? numbers.map((value) => value / 255) : null
+    case 'HTML': {
+      const hex = spec.trim()
+      return /^[0-9A-Fa-f]{6}$/.test(hex) ? [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) : null
+    }
+    case 'gray': return count(1) && unit(numbers) ? [numbers[0], numbers[0], numbers[0]] : null
+    case 'Gray': return count(1) && numbers[0] >= 0 && numbers[0] <= 15 ? Array(3).fill(numbers[0] / 15) : null
+    case 'cmy': return count(3) && unit(numbers) ? numbers.map((value) => 1 - value) : null
+    case 'cmyk': {
+      if (!count(4) || !unit(numbers)) return null
+      const [c, m, y, k] = numbers
+      return [c, m, y].map((value) => (1 - value) * (1 - k))
+    }
+    default: return null
+  }
+}
+
+// [r, g, b] for an xcolor expression such as `red`, `red!30`, `blue!40!green`, `-red`, or null.
+// `named` maps names defined in the document to [r, g, b].
+export function resolveColor(expression, named = new Map()) {
+  let text = expression.trim()
+  let complement = false
+  while (text.startsWith('-')) {
+    complement = !complement
+    text = text.slice(1)
+  }
+  const parts = text.split('!').map((part) => part.trim())
+  const lookup = (name) => named.get(name) ?? BASE_COLORS[name] ?? null
+  let color = lookup(parts[0])
+  if (!color) return null
+  for (let at = 1; at < parts.length; at += 2) {
+    const percent = Number(parts[at])
+    if (!parts[at] || !Number.isFinite(percent) || percent < 0 || percent > 100) return null
+    const other = at + 1 < parts.length ? lookup(parts[at + 1]) : BASE_COLORS.white
+    if (!other) return null
+    color = color.map((value, index) => value * percent / 100 + other[index] * (1 - percent / 100))
+  }
+  return complement ? color.map((value) => 1 - value) : color
+}
+
+// Colours the document defines with \definecolor, \providecolor and \colorlet, in order.
+export function definedColors(source) {
+  const named = new Map()
+  const text = maskComments(source)
+  const pattern = /\\(?:(?:define|provide)color\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{([^{}]+)\}|colorlet\s*\{([^{}]+)\}\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\})/g
+  for (const match of text.matchAll(pattern)) {
+    const color = match[1] !== undefined
+      ? match[2].split('/').map((model, at) => parseColor(model, match[3].split('/')[at] ?? '')).find(Boolean)
+      : resolveColor(match[5], named)
+    const name = (match[1] ?? match[4]).trim()
+    if (color) named.set(name, color)
+  }
+  return named
+}
+
+// Where swatches go on one line: [{ at, color: [r, g, b] }], `at` being the offset of the colour
+// argument's opening brace.
+export function colorSwatches(line, named = new Map()) {
+  const text = maskComments(line)
+  const swatches = []
+  const pattern = /\\(definecolor|providecolor|colorlet|color|textcolor|pagecolor|colorbox|fcolorbox|cellcolor|rowcolor|columncolor|arrayrulecolor)\b\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}(?:\s*\{([^{}]*)\})?(?:\s*\{([^{}]*)\})?/g
+  for (const match of text.matchAll(pattern)) {
+    const [all, command, model, first, second, third] = match
+    const braces = []
+    for (let at = match.index; at < match.index + all.length; at += 1) if (text[at] === '{') braces.push(at)
+    let color = null
+    let at = braces[0]
+    if (command === 'definecolor' || command === 'providecolor') {
+      if (third === undefined) continue
+      color = second.split('/').map((name, index) => parseColor(name, third.split('/')[index] ?? '')).find(Boolean)
+      at = braces[2]
+    } else if (command === 'colorlet') {
+      if (second === undefined) continue
+      color = resolveColor(second, named)
+      at = braces[1]
+    } else if (model !== undefined) {
+      color = model.split('/').map((name, index) => parseColor(name, first.split('/')[index] ?? '')).find(Boolean)
+    } else {
+      color = resolveColor(first, named)
+    }
+    if (color) swatches.push({ at, color })
+    if (command === 'fcolorbox' && second !== undefined && model === undefined) {
+      const fill = resolveColor(second, named)
+      if (fill) swatches.push({ at: braces[1], color: fill })
+    }
+  }
+  return swatches
+}

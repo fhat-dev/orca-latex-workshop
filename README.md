@@ -89,6 +89,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Rest on `\includegraphics` to see a PNG, JPEG, GIF, WebP or SVG image. `\graphicspath` and names without an extension work as in TeX. PDF and EPS figures show their file, size and page size, but no image.
 - Labels and `\graphicspath` typed in the open file count before you save. Other files, including `.bib` files, are read from disk.
 - Turn each preview off under **Preview references on hover**, **Preview citations on hover** and **Preview images on hover** in the plugin settings.
+- Turn on **Show colour swatches** to see a small square before xcolor colours: `\definecolor` and `\colorlet`, `\color`, `\textcolor`, `\colorbox` and similar, in the `HTML`, `rgb`, `RGB`, `gray` and `cmyk` models, xcolor's base names and mixes such as `red!30!blue`. Colours defined in the open file are recognised.
 
 </details>
 

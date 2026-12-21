@@ -1,7 +1,9 @@
-// Hover previews in the LaTeX Review editor (Section 6): \ref, \cite and \includegraphics.
+// Hover previews in the LaTeX Review editor (Section 6): \ref, \cite and \includegraphics, plus
+// colour swatches (editor/features/colors.js).
 // The worker answers `hover.*` panel requests (worker/hover/index.mjs) and returns null when a
 // hover setting is off, so no tooltip appears.
 import { EditorView, hoverTooltip } from '../vendor/codemirror.mjs'
+import { colorSwatchExtension } from './colors.js'
 import { argumentAt, CITATION_COMMANDS, cleanTeX, GRAPHICS_COMMANDS, REFERENCE_COMMANDS } from './latex-scan.js'
 
 const MAX_ITEMS = 4
@@ -167,6 +169,7 @@ const theme = EditorView.baseTheme({
 export function hoverFeatures(options) {
   return [
     theme,
+    colorSwatchExtension,
     hoverTooltip(async (view, pos) => {
       const line = view.state.doc.lineAt(pos)
       const target = hoverTarget(line.text, pos - line.from)

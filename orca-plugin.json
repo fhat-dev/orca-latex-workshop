@@ -106,6 +106,13 @@
         "description": "In the LaTeX Review editor, hovering \\includegraphics shows PNG, JPEG, GIF, WebP and SVG images.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "hoverColorSwatches",
+        "title": "Show colour swatches",
+        "description": "In the LaTeX Review editor, show a small swatch before xcolor colours such as \\definecolor{accent}{HTML}{3366CC} or \\textcolor{red!40}.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "customEditors": [

@@ -3,7 +3,9 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { argumentAt, cleanTeX, findMath, maskComments, parseMacros, prepareMath } from '../editor/features/latex-scan.js'
+import {
+  argumentAt, cleanTeX, colorSwatches, definedColors, findMath, maskComments, parseColor, parseMacros, prepareMath, resolveColor
+} from '../editor/features/latex-scan.js'
 import { hoverTarget } from '../editor/features/hover.js'
 import { indexProject, parseBib } from '../worker/project-index.mjs'
 import { citationHover, graphicsHover, labelContext, referenceHover } from '../worker/hover/index.mjs'
@@ -188,4 +190,35 @@ test('graphics hover follows \\graphicspath and extensions, and stays inside the
   const unsaved = await graphicsHover(live, { path: 'plot', sourceFile: path.join('doc', 'main.tex'), text: '\\graphicspath{{none/}}' })
   assert.equal(unsaved.found, false, 'the unsaved \\graphicspath replaces the saved one')
   assert.equal(await graphicsHover(session(root, 'doc/main.tex', { settings: { hoverGraphics: false } }), { path: 'plot' }), null)
+})
+
+test('xcolor models, expressions and document colours', () => {
+  const round = (color) => color && color.map((value) => Math.round(value * 1000) / 1000)
+  assert.deepEqual(parseColor('HTML', '3366cc'), [0.2, 0.4, 0.8])
+  assert.deepEqual(parseColor('RGB', '255, 0, 51'), [1, 0, 0.2])
+  assert.deepEqual(parseColor('rgb', '1 0.5 0'), [1, 0.5, 0])
+  assert.deepEqual(parseColor('gray', '0.25'), [0.25, 0.25, 0.25])
+  assert.deepEqual(round(parseColor('cmyk', '0,1,1,0.5')), [0.5, 0, 0])
+  assert.equal(parseColor('rgb', '2,0,0'), null)
+  assert.equal(parseColor('HTML', 'red'), null)
+  assert.equal(parseColor('hsb', '0,1,1'), null)
+  assert.deepEqual(resolveColor('red!25'), [1, 0.75, 0.75])
+  assert.deepEqual(resolveColor('red!50!blue'), [0.5, 0, 0.5])
+  assert.deepEqual(resolveColor('-red'), [0, 1, 1])
+  assert.equal(resolveColor('unknown'), null)
+  assert.equal(resolveColor('red!x'), null)
+  const named = definedColors('\\definecolor{accent}{HTML}{FF0000}\n% \\definecolor{gone}{rgb}{0,0,0}\n\\colorlet{soft}{accent!50}\n' +
+    '\\definecolor{both}{rgb/cmyk}{0,0,1/1,1,0,0}')
+  assert.deepEqual([...named.keys()], ['accent', 'soft', 'both'])
+  assert.deepEqual(named.get('soft'), [1, 0.5, 0.5])
+  assert.deepEqual(named.get('both'), [0, 0, 1])
+  const line = '\\definecolor{a}{rgb}{0,1,0} \\textcolor{soft}{x} \\color[HTML]{0000FF} \\fcolorbox{red}{blue}{y} \\colorbox{nope}{z}'
+  assert.deepEqual(colorSwatches(line, named).map(({ at, color }) => [line[at], line.slice(at + 1, at + 4), color]), [
+    ['{', '0,1', [0, 1, 0]],
+    ['{', 'sof', [1, 0.5, 0.5]],
+    ['{', '000', [0, 0, 1]],
+    ['{', 'red', [1, 0, 0]],
+    ['{', 'blu', [0, 0, 1]]
+  ])
+  assert.deepEqual(colorSwatches('% \\color{red}'), [])
 })
