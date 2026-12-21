@@ -350,7 +350,10 @@ async function startEditor() {
         separatorSlot.of(EditorState.lineSeparator.of(separator)), themeSlot.of(theme()),
         EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
-        latexCompletion({ request: () => entry && orca.plugin.request('complete.index', { key: entry.key }) }),
+        latexCompletion({
+          request: () => entry && orca.plugin.request('complete.index', { key: entry.key }),
+          enabled: () => orca.settings.get('completeEnabled')
+        }),
         EditorView.updateListener.of(({ docChanged, state }) => {
           if (docChanged && !replacing) doc.change(state.sliceDoc())
         })

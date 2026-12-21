@@ -9,25 +9,36 @@ const STALE_MS = 3000
 /**
  * `request()` returns the `complete.index` payload, or null when the review session is not ready
  * yet. Completion works without it, offering only built-in commands and environments.
+ * `enabled()` reads the completeEnabled setting in the frame, so the setting holds even when the
+ * worker never answers (for example when the review session cannot start). Nothing is suggested
+ * until it has answered once.
  */
-export function latexCompletion({ request }) {
+export function latexCompletion({ request, enabled: readEnabled = () => true }) {
   let data = null
+  let enabled
   let loadedAt = 0
   let loading = null
 
   function load() {
     if (!loading && Date.now() - loadedAt > STALE_MS) {
-      loading = Promise.resolve().then(request).then((result) => {
+      const setting = Promise.resolve().then(readEnabled).then((value) => {
+        enabled = value !== false
+      }, () => {
+        // Unreadable: fall back to the worker's answer.
+        enabled = undefined
+      })
+      const index = Promise.resolve().then(request).then((result) => {
         if (result) data = result
       }, (error) => {
         console.warn('LaTeX completion index unavailable:', error?.message ?? error)
-      }).finally(() => {
+      })
+      loading = Promise.all([setting, index]).finally(() => {
         loadedAt = Date.now()
         loading = null
       })
     }
     // Answer from the previous index while a fresh one loads, so typing never waits.
-    return data || !loading ? Promise.resolve(data) : loading.then(() => data)
+    return (data && loadedAt) || !loading ? Promise.resolve(data) : loading.then(() => data)
   }
 
   // `extend` characters after the cursor are replaced too, such as an auto-closed brace.
@@ -53,7 +64,7 @@ export function latexCompletion({ request }) {
     const before = line.text.slice(0, pos - line.from)
     const after = line.text.slice(pos - line.from)
     const current = await load()
-    if (current?.enabled === false || context.aborted) return null
+    if (enabled === false || current?.enabled === false || context.aborted) return null
     const result = complete(before, after, current, {
       bufferLabels: () => bufferLabels(state.doc.toString()),
       textBefore: () => state.sliceDoc(Math.max(0, pos - 200_000), pos),

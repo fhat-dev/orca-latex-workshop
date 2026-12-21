@@ -14,11 +14,11 @@ import { latexCompletion } from '../editor/features/completion.js'
 import { EditorState, StreamLanguage, stex } from '../editor/vendor/codemirror.mjs'
 
 /** Runs the editor's completion source the way CodeMirror would, with `|` marking the cursor. */
-async function editorCompletion(text, request = () => sample) {
+async function editorCompletion(text, request = () => sample, enabled) {
   const pos = text.indexOf('|')
   const state = EditorState.create({
     doc: text.replace('|', ''),
-    extensions: [StreamLanguage.define(stex), latexCompletion({ request })]
+    extensions: [StreamLanguage.define(stex), latexCompletion({ request, enabled })]
   })
   const sources = state.languageDataAt('autocomplete', pos).filter((item) => typeof item === 'function')
   assert.equal(sources.length, 1)
@@ -301,6 +301,10 @@ test('the editor extension answers through CodeMirror language data', async () =
   assert.equal(result.from, 'x\\label{draft}\nSee \\ref{'.length - 1)
   assert.deepEqual(result.options.map(({ label }) => label), ['eq:main', 'fig:plot', 'sec:x', 'draft'])
   assert.equal(await editorCompletion('\\ref{|', () => ({ enabled: false })), null)
+  // The frame's own setting wins even before (or without) a worker reply.
+  assert.equal(await editorCompletion('\\fr|', () => null, async () => false), null)
+  assert.ok(await editorCompletion('\\fr|', () => null, async () => true))
+  assert.ok(await editorCompletion('\\fr|', () => null, async () => { throw new Error('no settings') }))
   const warn = console.warn
   console.warn = () => {}
   try {
