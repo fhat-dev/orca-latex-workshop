@@ -69,6 +69,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Lint with LaCheck | Off | Also checks the saved document and its inputs with LaCheck after each build |
 | Check citations | Off | Lists unused bibliography entries and undefined citations with checkcites after each successful build |
 | Report duplicate labels | Off | Shows every place a `\label` name is defined more than once |
+| Format .tex files on save | (none) | Fixes applied when you save a `.tex` file in Orca's editor: `quotes`, `inline-math`, `display-math`, `tex-fmt` |
 | Format .bib files on save | Off | Tidies a `.bib` file when you save it in Orca's editor |
 | .bib sort order | (none) | Sorts entries on save, such as `year-desc, key`; empty keeps the order |
 | .bib first fields | (none) | Fields to put first in each entry, such as `author, title, year` |
@@ -99,6 +100,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Turn on **Report duplicate labels** to see each place a `\label` name is defined more than once, across the main document and the files it inputs. TeX only says that some labels are multiply defined. Commented-out labels and labels in `verbatim`-like environments are ignored.
 - Lint warnings are included when you send a build to the diagnosis agent. If a lint tool is not installed or fails, the Lint group says so and the build is unaffected.
 - Click the agent icon in the Lint heading to have an agent fix the warnings. It uses the same tab as build diagnosis, or asks you to choose an agent the first time. Unlike a diagnosis, the agent edits the source files in the current worktree: it fixes the clear cases, skips false positives and lists what it changed.
+- **Format .tex files on save** lists fixes to apply when you save a `.tex` file in Orca's editor (**Source**): `quotes` turns `"text"` into ``` ``text'' ```, `inline-math` turns `$x$` into `\(x\)`, `display-math` turns `$$x$$` into `\[x\]`, and `tex-fmt` runs [tex-fmt](https://github.com/WGUNDERWOOD/tex-fmt) when it is installed, with its settings from a `tex-fmt.toml` in your project. Comments, verbatim text, `\verb`, URLs, labels and file names are left alone, and a paragraph whose quotes or dollar signs do not pair up is not changed. Quotes are left alone when babel makes `"` a shorthand, as in German.
 - Turn on **Format .bib files on save** to tidy bibliography files when you save them in Orca's editor: one field per line, a two-space indent, lowercase entry types and field names, and values in braces. Comments, `@string`, `@preamble` and `@comment` are kept. The other `.bib` settings add sorting, a field order, aligned `=` signs, quotes instead of braces and `@comment` around repeated keys. A file that cannot be parsed is saved unchanged, and the reason is in the plugin log.
 
 </details>
@@ -151,7 +153,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
 
-- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` and `lacheck` on your saved files and `checkcites` on the build output; they only read files. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` and `lacheck` on your saved files and `checkcites` on the build output; they only read files. With `tex-fmt` in **Format .tex files on save**, it passes the text you save through `tex-fmt --stdin`. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.

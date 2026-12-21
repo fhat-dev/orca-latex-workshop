@@ -124,6 +124,15 @@
         "default": false
       },
       {
+        "key": "formatTexOnSave",
+        "title": "Format .tex files on save",
+        "description": "Fixes to apply when you save a .tex file in Orca's editor, separated by commas: quotes (\"text\" to ``text''), inline-math ($x$ to \\(x\\)), display-math ($$x$$ to \\[x\\]) and tex-fmt (run tex-fmt when installed). Comments, verbatim text and labels are left alone.",
+        "type": "string",
+        "default": "",
+        "placeholder": "quotes, inline-math, display-math, tex-fmt",
+        "maxLength": 200
+      },
+      {
         "key": "bibFormatOnSave",
         "title": "Format .bib files on save",
         "description": "When you save a .bib file in Orca's editor, put each field on its own line with a consistent indent, case and braces. Files that cannot be parsed are saved unchanged.",

@@ -109,14 +109,14 @@ test('unparseable bib text throws a located error', () => {
   assert.throws(() => formatBibtex('@misc{a, title {x}}', {}), /Expected "="/)
 })
 
-test('format on save only touches .bib files when turned on', () => {
+test('format on save only touches .bib files when turned on', async () => {
   const text = '@misc{a,title={T}}'
-  assert.equal(formatOnSave({ path: 'refs.bib', text }, {}), null)
-  assert.equal(formatOnSave({ path: 'main.tex', text }, { bibFormatOnSave: true }), null)
-  assert.equal(formatOnSave({ path: 'refs.bib', text }, { bibFormatOnSave: true }), '@misc{a,\n  title = {T}\n}\n')
-  assert.equal(formatOnSave({ path: 'refs.bib', text: '@misc{a,\n  title = {T}\n}\n' }, { bibFormatOnSave: true }), null)
+  assert.equal(await formatOnSave({ path: 'refs.bib', text }, {}), null)
+  assert.equal(await formatOnSave({ path: 'main.tex', text }, { bibFormatOnSave: true }), null)
+  assert.equal(await formatOnSave({ path: 'refs.bib', text }, { bibFormatOnSave: true }), '@misc{a,\n  title = {T}\n}\n')
+  assert.equal(await formatOnSave({ path: 'refs.bib', text: '@misc{a,\n  title = {T}\n}\n' }, { bibFormatOnSave: true }), null)
   const logs = []
-  assert.equal(formatOnSave({ path: 'refs.BIB', text: '@misc{a, title={' }, { bibFormatOnSave: true }, (line) => logs.push(line)), null)
+  assert.equal(await formatOnSave({ path: 'refs.BIB', text: '@misc{a, title={' }, { bibFormatOnSave: true }, (line) => logs.push(line)), null)
   assert.match(logs[0], /Did not format refs\.BIB: Unbalanced braces/)
 })
 
@@ -130,4 +130,56 @@ test('the save hook passes or rewrites the event', async () => {
   assert.deepEqual(await handler(event, next), { continued: { ...event, text: '@misc{a,\n  title = {T}\n}\n' } })
   settings = {}
   assert.deepEqual(await handler(event, next), { continued: undefined })
+})
+
+test('tex fixes: quotes and math outside protected text', async () => {
+  const { fixTex, texFixes } = await import('../worker/format/tex-fixes.mjs')
+  const all = texFixes('quotes, inline-math display-math')
+  const cases = [
+    ['He said "hello" and $x+1$ then $$y$$.', "He said ``hello'' and \\(x+1\\) then \\[y\\]."],
+    ['Cost \\$5 and $a$ % "comment" $b\n\nNext "para".', "Cost \\$5 and \\(a\\) % \"comment\" $b\n\nNext ``para''."],
+    ['\\verb|"x" $y$| and "ok".', "\\verb|\"x\" $y$| and ``ok''."],
+    ['\\begin{verbatim}\n"a" $b$\n\\end{verbatim}\nThen $c$.', '\\begin{verbatim}\n"a" $b$\n\\end{verbatim}\nThen \\(c\\).'],
+    ['Odd $a$ $b.\n\nFine $c$.', 'Odd $a$ $b.\n\nFine \\(c\\).'],
+    ['\\href{http://x/"a"}{"text"} \\label{a"b}', "\\href{http://x/\"a\"}{``text''} \\label{a\"b}"],
+    ['Gr"o"se', 'Gr"o"se'],
+    ['$a$$b$', '$a$$b$'],
+    ['$x = "y"$ and "z"', "\\(x = \"y\"\\) and ``z''"]
+  ]
+  for (const [input, output] of cases) assert.equal(fixTex(input, all), output, input)
+  assert.equal(fixTex('"a" $b$ $$c$$', texFixes('inline-math')), '"a" \\(b\\) $$c$$')
+  assert.equal(fixTex('"a" $b$ $$c$$', texFixes('display-math')), '"a" $b$ \\[c\\]')
+  assert.equal(fixTex('"a" $b$', texFixes('')), '"a" $b$')
+  // babel shorthands make " active: leave quotes alone.
+  const german = '\\usepackage[ngerman]{babel}\n"Gut" $x$'
+  assert.equal(fixTex(german, all), '\\usepackage[ngerman]{babel}\n"Gut" \\(x\\)')
+})
+
+test('tex format on save: fixes, then tex-fmt, and failures keep the text', async () => {
+  const logs = []
+  const log = (line) => logs.push(line)
+  const settings = { formatTexOnSave: 'quotes, tex-fmt' }
+  const texFmt = async (text) => text.toUpperCase()
+  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"\r\n' }, settings, log, { texFmt }), "``A''\r\n")
+  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, {}, log, { texFmt }), null)
+  const failing = async () => { throw new Error('boom') }
+  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, settings, log, { texFmt: failing }), "``a''")
+  assert.match(logs.at(-1), /Did not run tex-fmt on \/w\/a\.tex: boom/)
+  assert.equal(await formatOnSave({ path: '/w/a.sty', text: '"a"' }, settings, log, { texFmt }), null)
+})
+
+test('runTexFmt pipes the text through tex-fmt --stdin', { skip: process.platform === 'win32' }, async (t) => {
+  const { chmod, mkdtemp, rm, writeFile } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { runTexFmt } = await import('../worker/format/hooks.mjs')
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'orca-latex-texfmt-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const tool = path.join(directory, 'tex-fmt')
+  await writeFile(tool, `#!${process.execPath}\nif (process.argv[2] !== '--stdin') process.exit(3)\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(s.trim()+'\\n% formatted\\n'))\n`)
+  await chmod(tool, 0o755)
+  assert.equal(await runTexFmt('x  ', path.join(directory, 'a.tex'), {}, { path: tool }), 'x\n% formatted\n')
+  await assert.rejects(runTexFmt('x', 'a.tex', {}, { path: null }), /tex-fmt is not installed/)
+  await writeFile(tool, `#!${process.execPath}\nprocess.stderr.write('bad input\\n');process.exit(1)\n`)
+  await assert.rejects(runTexFmt('x', 'a.tex', {}, { path: tool }), /tex-fmt failed: bad input/)
 })
