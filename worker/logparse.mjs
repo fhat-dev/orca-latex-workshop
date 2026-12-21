@@ -51,11 +51,19 @@ export function filesByLine(lines) {
   return result
 }
 
+const ORDER = { error: 0, warning: 1, badbox: 2 }
+
+/** Errors first, then warnings, then badboxes; stable within each group. */
+export function sortIssues(issues) {
+  return [...issues].sort((a, b) => (ORDER[a.severity] ?? 1) - (ORDER[b.severity] ?? 1))
+}
+
 /**
  * @param {string} log
+ * @param {{ keep?: (issue: object) => boolean }} [options]  which warnings and badboxes to list
  * @returns {{ severity: 'error' | 'warning' | 'badbox', file: string | null, line: number | null, message: string }[]}
  */
-export function parseLog(log) {
+export function parseLog(log, { keep } = {}) {
   const lines = log.split(/\r?\n/)
   const fileAt = filesByLine(lines)
   const sourceAt = (i) => (fileAt[i] ? normaliseFile(fileAt[i]) : null)
@@ -64,6 +72,7 @@ export function parseLog(log) {
   const push = (issue) => {
     const key = `${issue.severity}|${issue.file}|${issue.line}|${issue.message}`
     if (seen.has(key) || issues.length >= MAX_ISSUES) return
+    if (keep && issue.severity !== 'error' && !keep(issue)) return
     seen.add(key)
     issues.push(issue)
   }
@@ -132,8 +141,7 @@ export function parseLog(log) {
   if (/^No pages of output\./m.test(log)) {
     push({ severity: 'error', file: null, line: null, message: 'No pages of output.' })
   }
-  const order = { error: 0, warning: 1, badbox: 2 }
-  return issues.sort((a, b) => order[a.severity] - order[b.severity])
+  return sortIssues(issues)
 }
 
 /** True when the log asks for another pass (cross-references, tables of contents, citations). */

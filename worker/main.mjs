@@ -126,7 +126,7 @@ export default async function activate(orca) {
   })
 
   async function openSource(workspace, { file, line }) {
-    if (typeof file !== 'string' || path.isAbsolute(file) || !/\.tex$/i.test(file) ||
+    if (typeof file !== 'string' || path.isAbsolute(file) || !/\.(?:tex|bib)$/i.test(file) ||
         !Number.isSafeInteger(line) || line < 1) throw new Error('Invalid TeX source location.')
     const absolute = path.resolve(workspace.path, file)
     const target = isInside(workspace.path, absolute) && await realpath(absolute).catch(() => null)

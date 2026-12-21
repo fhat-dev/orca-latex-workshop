@@ -82,6 +82,14 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 </details>
 
 <details>
+<summary><strong>Build log messages</strong></summary>
+
+- BibTeX and Biber problems appear in the build log as **BibTeX** or **Biber** errors and warnings, read from the bibliography log (`.blg`). Workshop finds the `.bib` file and, for entry warnings such as an empty field, the entry's line. Click one to open the `.bib` file in Orca's editor.
+- Bibliography diagnostics go to the diagnosis agent with the TeX ones.
+
+</details>
+
+<details>
 <summary><strong>Commenting on the PDF</strong></summary>
 
 - Keep the LaTeX Review editor open while you review the PDF.

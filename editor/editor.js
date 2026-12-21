@@ -2,6 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
+import { issueLabel, openableLocation } from './features/log-view.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -80,12 +81,11 @@ function renderLog(state) {
   diagnose.hidden = !label
   if (!label && diagnosisPicker.open) diagnosisPicker.close()
 
-  const rows = issues.map(({ severity, file, line, message }) => {
+  const rows = issues.map((issue) => {
+    const { severity, file, line, message } = issue
     const row = document.createElement('li')
     const target = file || (line ? root : null)
-    const clickable = Number.isSafeInteger(line) && line > 0 && typeof target === 'string' &&
-      /^[^/\\]/.test(target) && !/^[A-Za-z]:/.test(target) &&
-      !target.split(/[/\\]/).includes('..') && /\.tex$/i.test(target)
+    const clickable = openableLocation(target, line)
     const content = document.createElement(clickable ? 'button' : 'div')
     const type = document.createElement('span')
     const location = document.createElement('code')
@@ -93,7 +93,7 @@ function renderLog(state) {
     const detail = document.createElement('span')
     row.dataset.severity = severity
     type.className = 'severity'
-    type.textContent = severity
+    type.textContent = issueLabel(issue)
     location.textContent = target ? [target, line].filter(Boolean).join(':') : ''
     location.hidden = !target
     heading.className = 'issue-heading'
@@ -103,7 +103,7 @@ function renderLog(state) {
     content.className = 'issue-content'
     if (clickable) {
       content.type = 'button'
-      content.title = `Go to ${target}, line ${line}`
+      content.title = /\.bib$/i.test(target) ? `Open ${target} (line ${line})` : `Go to ${target}, line ${line}`
       content.addEventListener('click', () => void openDiagnostic(target, line))
     }
     content.append(heading, detail)
