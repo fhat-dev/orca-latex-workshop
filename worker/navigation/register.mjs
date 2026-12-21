@@ -13,16 +13,41 @@ export function validRelative(file) {
     !/^[A-Za-z]:/.test(file) && !file.split(/[/\\]/).includes('..') && !file.includes('\0')
 }
 
-/** Indexes a session's project, with `text` standing in for the saved contents of `file`. */
+const cache = new WeakMap()
+
+async function stamp(file) {
+  const info = await stat(file).catch(() => null)
+  return info ? `${info.mtimeMs}:${info.size}` : null
+}
+
+async function stamps(root, index) {
+  return Promise.all(index.files.map(({ path: file }) => stamp(path.join(root, file))))
+}
+
+/**
+ * Indexes a session's project, with `text` standing in for the saved contents of `file`. The
+ * last index is reused while the build, the unsaved text and every indexed file are unchanged.
+ */
 export async function indexSession(session, { file, text } = {}) {
   const root = session.workspace.path
   const overrides = {}
+  let override = null
   if (validRelative(file) && /\.tex$/i.test(file) && typeof text === 'string' && text.length <= MAX_BUFFER) {
-    overrides[path.normalize(file)] = text
+    override = [path.normalize(file), text]
+    overrides[override[0]] = text
   }
   const pdf = session.latest?.pdf
   const auxFile = typeof pdf === 'string' ? pdf.replace(/\.pdf$/i, '.aux') : undefined
-  return indexProject({ root, rootFile: session.root, signal: session.signal, auxFile, overrides })
+  const previous = cache.get(session)
+  if (previous && previous.build === session.latest?.id && previous.rootFile === session.root &&
+      previous.override?.[0] === override?.[0] && previous.override?.[1] === override?.[1] &&
+      (await stamps(root, previous.index)).every((value, i) => value === previous.stamps[i])) {
+    return previous.index
+  }
+  const build = session.latest?.id
+  const index = await indexProject({ root, rootFile: session.root, signal: session.signal, auxFile, overrides })
+  cache.set(session, { build, rootFile: session.root, override, index, stamps: await stamps(root, index) })
+  return index
 }
 
 /**
@@ -38,10 +63,11 @@ export function registerNavigation(orca, { sessions, openSource }) {
     return entry.session
   }
 
-  orca.panels.handle('outline.tree', async ({ key, file, text } = {}) => {
+  orca.panels.handle('outline.tree', async ({ key, file, text, floats: showFloats } = {}) => {
     const session = await sessionFor(key)
     const index = await indexSession(session, { file, text })
-    const floats = session.settings?.outlineFloats !== false
+    // The editor sends the setting it just read; the worker's copy can lag behind a change.
+    const floats = typeof showFloats === 'boolean' ? showFloats : session.settings?.outlineFloats !== false
     return { root: session.root, items: buildOutline(index, { floats }) }
   })
 

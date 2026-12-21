@@ -235,7 +235,7 @@ export async function indexProject({ root, rootFile, signal, auxFile, overrides 
         const base = name === 'subfile' ? fileDir : (importDir ?? rootDir)
         const target = await resolveInput(root, base, value, ['.tex'])
         if (!target) continue
-        index.includes.push({ file: relative, line: line(), target })
+        if (!seen.has(target)) index.includes.push({ file: relative, line: line(), target })
         await visit(target, importDir)
       } else if (/^(?:sub)?(?:import|includefrom|inputfrom)$/.test(name)) {
         const dir = arg()
@@ -244,7 +244,7 @@ export async function indexProject({ root, rootFile, signal, auxFile, overrides 
         const base = name.startsWith('sub') ? path.resolve(fileDir, dir) : path.resolve(rootDir, dir)
         const target = await resolveInput(root, base, file, ['.tex'])
         if (!target) continue
-        index.includes.push({ file: relative, line: line(), target })
+        if (!seen.has(target)) index.includes.push({ file: relative, line: line(), target })
         await visit(target, base)
       } else if (name === 'bibliography' || name === 'addbibresource' || name === 'addglobalbib' || name === 'addsectionbib') {
         arg('[')

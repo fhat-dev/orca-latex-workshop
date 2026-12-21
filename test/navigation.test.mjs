@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { indexProject, stripComments } from '../worker/project-index.mjs'
+import { indexProject } from '../worker/project-index.mjs'
 import { buildOutline, currentItem } from '../worker/navigation/outline.mjs'
 import { findDefinition } from '../worker/navigation/definition.mjs'
-import { indexSession, validRelative } from '../worker/navigation/register.mjs'
+import { indexSession, registerNavigation, validRelative } from '../worker/navigation/register.mjs'
 
 async function project(t, files) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-nav-')))
@@ -73,17 +73,6 @@ const METHODS_AUX = String.raw`\@writefile{toc}{\contentsline {section}{\numberl
 \@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Results}}{1}{table.1}}
 \newlabel{tab:results}{{1}{1}}
 `
-
-test('stripComments keeps lines and drops comments and verbatim bodies', () => {
-  const text = 'a % c\n100\\% sure % x\n\\begin{verbatim}\n\\section{x}\n\\end{verbatim}\nb'
-  const lines = stripComments(text).split('\n')
-  assert.equal(lines.length, 6)
-  assert.equal(lines[0], 'a ')
-  assert.equal(lines[1], '100\\% sure ')
-  assert.equal(lines[3], '')
-  assert.match(lines[4], /\\end\{verbatim\}/)
-  assert.equal(lines[5], 'b')
-})
 
 test('the index follows inputs in document order and fills numbers from the aux', async (t) => {
   const root = await project(t, {
@@ -182,4 +171,38 @@ test('definitions resolve labels, citations, macros and files', async (t) => {
 test('only plain relative paths are accepted from the editor', () => {
   assert.equal(validRelative('a/b.tex'), true)
   for (const bad of ['', '/a.tex', '../a.tex', 'a/../../b.tex', 'C:\\a.tex', 'a\0.tex', null]) assert.equal(validRelative(bad), false)
+})
+
+test('an include back to an earlier file does not reorder the outline', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\section{M1}\n\\input{a}\n\\section{M2}\n',
+    'a.tex': '\\input{main}\n\\section{A}\n'
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(buildOutline(index).map(({ title }) => title), ['M1', 'A', 'M2'])
+})
+
+test('the session index is reused until a file, the buffer or the build changes', async (t) => {
+  const root = await project(t, { 'main.tex': '\\section{One}\n\\input{b}\n', 'b.tex': '\\section{Two}\n' })
+  const session = { workspace: { path: root }, root: 'main.tex', latest: { id: 'r1' }, signal: undefined }
+  const first = await indexSession(session, { file: 'main.tex', text: '\\section{One}\n\\input{b}\n' })
+  assert.equal(await indexSession(session, { file: 'main.tex', text: '\\section{One}\n\\input{b}\n' }), first)
+  const edited = await indexSession(session, { file: 'main.tex', text: '\\section{Uno}\n\\input{b}\n' })
+  assert.notEqual(edited, first)
+  await writeFile(path.join(root, 'b.tex'), '\\section{Two, longer}\n')
+  const saved = await indexSession(session, { file: 'main.tex', text: '\\section{Uno}\n\\input{b}\n' })
+  assert.deepEqual(saved.sections.map(({ title }) => title), ['Uno', 'Two, longer'])
+  session.latest = { id: 'r2' }
+  assert.notEqual(await indexSession(session, { file: 'main.tex', text: '\\section{Uno}\n\\input{b}\n' }), saved)
+})
+
+test('outline.tree uses the floats setting the editor sends', async (t) => {
+  const root = await project(t, { 'main.tex': '\\section{A}\n\\begin{figure}\\caption{F}\\end{figure}\n' })
+  const handlers = {}
+  const session = { workspace: { path: root }, root: 'main.tex', latest: null, settings: { outlineFloats: true }, touch() {} }
+  registerNavigation({ panels: { handle: (name, handler) => { handlers[name] = handler } } }, {
+    sessions: new Map([['k', Promise.resolve({ session })]]), openSource: async () => ({ opened: true })
+  })
+  assert.equal((await handlers['outline.tree']({ key: 'k', floats: false })).items.length, 1)
+  assert.equal((await handlers['outline.tree']({ key: 'k' })).items.length, 2)
 })

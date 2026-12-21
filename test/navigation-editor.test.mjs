@@ -86,3 +86,32 @@ test('the token under the cursor names what to look up', () => {
   assert.deepEqual(tokenAt(String.raw`\includegraphics[width=3cm]{fig/plot}`, 30), { kind: 'graphics', name: 'fig/plot', command: 'includegraphics' })
   assert.equal(tokenAt(String.raw`\label{x}`, 7), null)
 })
+
+test('an unbalanced $ in a URL or an earlier paragraph does not flip math', () => {
+  const grow = (text, word) => {
+    const at = text.indexOf(word)
+    return text.slice(...expandRange(text, at, at + word.length))
+  }
+  assert.equal(grow(String.raw`Costs 5\$ or \url{a$b}. Then $a+b$ and $c$.`, 'and'), String.raw`Costs 5\$ or \url{a$b}. Then $a+b$ and $c$.`)
+  assert.equal(grow('Typing $x\n\nThen $a$ and $c$.', 'and'), 'Typing $x\n\nThen $a$ and $c$.')
+  assert.equal(grow(String.raw`\verb|$| then $a$ and $c$`, 'and'), String.raw`\verb|$| then $a$ and $c$`)
+})
+
+test('stray brackets in math do not pair across formulas', () => {
+  const text = String.raw`\textbf{ $[0,1)$ and $(2,3]$ more}`
+  const at = text.indexOf('and')
+  assert.equal(text.slice(...expandRange(text, at, at + 3)), String.raw` $[0,1)$ and $(2,3]$ more`)
+  const item = String.raw`\item[label] x \\[2pt] y`
+  assert.equal(item.slice(...expandRange(item, item.indexOf('label'), item.indexOf('label') + 5)), '[label]')
+})
+
+test('every \\begin on a line can fold and \\verb text is ignored', () => {
+  const text = String.raw`\begin{minipage}{a}
+x
+\end{minipage}\hfill\begin{minipage}{b}
+y
+\end{minipage}
+\verb|\begin{itemize}|
+z`
+  assert.deepEqual(Object.fromEntries(foldRanges(text)), { 1: 2, 3: 4 })
+})

@@ -1,7 +1,8 @@
 // Turns a project index (worker/project-index.mjs) into a flat outline in document order:
 // sections with their depth, and figures and tables under them. Numbers come from the index
 // (filled from the last build's .aux).
-import { SECTION_LEVELS } from '../project-index.mjs'
+// Own copy: the shared index interface exports only indexProject.
+const SECTION_LEVELS = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5, subparagraph: 6 }
 
 function levelOf(level) {
   if (typeof level === 'number') return level
