@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { registerBuildFeatures } from './build-control.mjs'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { git, isInside } from './files.mjs'
@@ -149,6 +150,8 @@ export default async function activate(orca) {
     if (!entry) throw new Error('The review session expired. Try opening the diagnostic again.')
     return openSource(entry.session.workspace, { file, line })
   })
+
+  registerBuildFeatures(orca, { sessions: () => sessions })
 
   close = async () => {
     settingsSubscription.dispose()

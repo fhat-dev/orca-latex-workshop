@@ -87,6 +87,9 @@
         "maxLength": 500
       }
     ],
+    "commands": [
+      { "id": "build.stop", "title": "LaTeX: Stop build", "when": "workspace" }
+    ],
     "customEditors": [
       {
         "id": "review",

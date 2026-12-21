@@ -77,6 +77,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - In the build log, click a diagnostic with a TeX file and line to jump there.
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
+- While a build runs, **Compile** becomes **Stop build**. **LaTeX: Stop build** in Orca's command palette stops every build in the current worktree. Stopping ends the TeX tools the build started and keeps the last PDF.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.
 
 </details>

@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { killTree } from './build-control.mjs'
 import { latexmkRcArgs } from './latexmkrc.mjs'
 import { needsRerun, parseLog } from './logparse.mjs'
 import { findRequirements } from './requirements.mjs'
@@ -14,16 +15,18 @@ const LOG_TAIL_BYTES = 12 * 1024
 function run(command, args, { cwd, env, signal }) {
   return new Promise((resolve) => {
     let output = ''
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Its own process group, so stopping latexmk also stops the engine it started (killTree).
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
     const collect = (chunk) => {
       output += chunk.toString('utf8')
       if (output.length > 4 * LOG_TAIL_BYTES) output = output.slice(-2 * LOG_TAIL_BYTES)
     }
     child.stdout.on('data', collect)
     child.stderr.on('data', collect)
-    const timer = setTimeout(() => child.kill('SIGKILL'), STEP_TIMEOUT_MS)
-    const onAbort = () => child.kill('SIGKILL')
+    const timer = setTimeout(() => killTree(child), STEP_TIMEOUT_MS)
+    const onAbort = () => killTree(child)
     signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
     child.on('error', (error) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)

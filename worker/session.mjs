@@ -114,7 +114,8 @@ export class Session {
     return {
       status: this.status, completedStatus: this.completedStatus ?? null,
       buildNumber: this.buildNumber, durationMs: this.durationMs ?? null,
-      issues: this.issues, error: this.error ?? null, logTail: this.logTail ?? ''
+      issues: this.issues, error: this.error ?? null, logTail: this.logTail ?? '',
+      stopped: Boolean(this.stopped)
     }
   }
 
@@ -181,16 +182,37 @@ export class Session {
     }
   }
 
+  /** Stops the running build and drops a scheduled one. The last PDF stays. */
+  stopBuild() {
+    const scheduled = Boolean(this.pending)
+    this.pending = null
+    clearTimeout(this.timer)
+    if (this.building) {
+      this.buildController?.abort()
+      return { stopped: true }
+    }
+    if (scheduled && this.status === 'building') this.status = this.completedStatus ?? 'idle'
+    return { stopped: scheduled }
+  }
+
   async build() {
     if (this.building || !this.pending || this.signal.aborted) return
     this.pending = null
     this.building = true
     this.status = 'building'
     const started = Date.now()
+    const controller = new AbortController()
+    this.buildController = controller
     try {
-      const { issues, error, revision, durationMs, logTail } = await buildSnapshot(
-        path.join(this.directory, 'revisions'), this.workspace.path, this.root, this.signal, this.settings
+      const result = await buildSnapshot(
+        path.join(this.directory, 'revisions'), this.workspace.path, this.root,
+        AbortSignal.any([this.signal, controller.signal]), this.settings
       )
+      // A build that finished before the stop arrived keeps its PDF.
+      this.stopped = !result.revision && controller.signal.aborted && !this.signal.aborted
+      const { issues, error, revision, durationMs, logTail } = this.stopped
+        ? { ...result, issues: [], error: 'Build stopped.' }
+        : result
       this.issues = issues
       this.error = error
       this.durationMs = durationMs
@@ -207,13 +229,15 @@ export class Session {
       }
       this.status = revision ? 'ready' : 'failed'
     } catch (error) {
-      this.error = error.message
+      this.stopped = controller.signal.aborted && !this.signal.aborted
+      this.error = this.stopped ? 'Build stopped.' : error.message
       this.issues = []
       this.durationMs = Date.now() - started
       this.logTail = ''
       this.status = 'failed'
     } finally {
       this.building = false
+      this.buildController = null
       this.completedStatus = this.status
       this.buildNumber += 1
       if (this.pending?.automatic === false) this.status = 'building'
