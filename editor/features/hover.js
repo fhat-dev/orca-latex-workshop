@@ -142,9 +142,9 @@ async function content(view, options, target) {
 }
 
 const theme = EditorView.baseTheme({
-  '.cm-tooltip.cm-latex-hover': {
+  '.cm-latex-hover': {
     maxWidth: 'min(560px, 90vw)', maxHeight: '360px', overflow: 'auto', padding: '6px 8px',
-    fontFamily: 'var(--orca-font-sans, system-ui, sans-serif)', fontSize: '12px', lineHeight: '1.45',
+    fontFamily: 'system-ui, sans-serif', fontSize: '12px', lineHeight: '1.45',
     color: 'var(--orca-popover-foreground, var(--orca-foreground))',
     backgroundColor: 'var(--orca-popover, var(--orca-background))',
     border: '1px solid var(--orca-border, #8884)', borderRadius: '6px'
