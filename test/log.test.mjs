@@ -8,7 +8,7 @@ import { issueFilter } from '../worker/log/filter.mjs'
 import { parseLog } from '../worker/logparse.mjs'
 import { bibIssues, findEntryLine, parseBiberLog, parseBibtexLog } from '../worker/log/biblog.mjs'
 import { detectTools } from '../worker/tools.mjs'
-import { issueLabel, openableLocation } from '../editor/features/log-view.js'
+import { classifyLogLines, issueLabel, openableLocation, renderLog } from '../editor/features/log-view.js'
 
 // Captured from BibTeX 0.99e (TeX Live 2026).
 const BIBTEX_BLG = `This is BibTeX, Version 0.99e (TeX Live 2026)
@@ -214,4 +214,47 @@ See \ref{nowhere}.
   assert.ok(filtered.revision, filtered.error)
   assert.ok(!filtered.issues.some(({ severity, message }) => severity === 'badbox' || /nowhere/.test(message)))
   assert.match(filtered.issues[0].message, /BibTeX is not a valid regular expression/)
+})
+
+test('raw TeX log lines are classified for highlighting', () => {
+  // Excerpt from a pdfTeX 2026 log built with -file-line-error.
+  const log = [
+    '(./main.tex',
+    'LaTeX2e <2025-11-01>',
+    './main.tex:4: Undefined control sequence.',
+    'l.4 \\foo',
+    '        bar',
+    'The control sequence at the end of the top line',
+    '',
+    'Package hyperref Warning: Token not allowed in a PDF string (Unicode):',
+    '(hyperref)                removing `math shift\' on input line 7.',
+    '',
+    'Overfull \\hbox (3.0pt too wide) in paragraph at lines 9--10',
+    '! Missing $ inserted.',
+    'Package natbib Info: something',
+    'LaTeX Warning: There were undefined references.',
+    'Output written on main.pdf (1 page, 1234 bytes).',
+    'No pages of output.'
+  ].join('\n')
+  assert.deepEqual(classifyLogLines(log).kinds, [
+    'plain', 'plain', 'error', 'context', 'context', 'plain', 'plain',
+    'warning', 'warning', 'plain', 'badbox', 'error', 'info', 'warning', 'info', 'error'
+  ])
+  assert.deepEqual(classifyLogLines('').kinds, ['plain'])
+})
+
+test('the raw log keeps its exact text and groups highlighted lines', (t) => {
+  const fake = {
+    createTextNode: (text) => ({ kind: 'text', textContent: text }),
+    createElement: () => ({ kind: 'span', className: '', textContent: '' })
+  }
+  globalThis.document = fake
+  t.after(() => { delete globalThis.document })
+  let children = []
+  const element = { replaceChildren: (...nodes) => { children = nodes } }
+  const text = 'a\n! Bad <b>\nl.3 x\n  y\nb\n'
+  renderLog(element, text)
+  assert.equal(children.map(({ textContent }) => textContent).join(''), text)
+  assert.deepEqual(children.map(({ className }) => className ?? null),
+    [null, 'log-error', 'log-context', null])
 })

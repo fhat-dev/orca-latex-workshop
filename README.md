@@ -88,6 +88,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 - BibTeX and Biber problems appear in the build log as **BibTeX** or **Biber** errors and warnings, read from the bibliography log (`.blg`). Workshop finds the `.bib` file and, for entry warnings such as an empty field, the entry's line. Click one to open the `.bib` file in Orca's editor.
 - Bibliography diagnostics go to the diagnosis agent with the TeX ones.
+- **Raw TeX log (end)** colours errors and the source line TeX stopped at, warnings, and badboxes.
 - To shorten a noisy log, choose which badboxes to list, or hide messages with a regular expression for each tool, such as `Font shape|hyperref: Token not allowed`. Package warnings are matched with their package name in front, as the log shows them. Errors are never hidden, and an invalid expression is ignored with a warning in the log.
 
 </details>

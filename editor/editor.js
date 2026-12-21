@@ -2,7 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
-import { issueLabel, openableLocation } from './features/log-view.js'
+import { issueLabel, openableLocation, renderLog as renderRawLog } from './features/log-view.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -115,7 +115,7 @@ function renderLog(state) {
   $('log-summary').hidden = rows.length > 0
   $('log-summary').textContent = 'No diagnostics for this build.'
   $('raw-log').hidden = !state.logTail
-  $('output').textContent = state.logTail || ''
+  renderRawLog($('output'), state.logTail || '')
   if (failed) toggleLog(true)
 }
 
