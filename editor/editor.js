@@ -138,7 +138,8 @@ function renderBuild(state) {
   compile.disabled = !entry || state.status === 'building'
   showBuildStatus(state.status, state.durationMs)
   if (buildNumber !== state.buildNumber && state.buildNumber) {
-    if (buildNumber && state.completedStatus === 'ready') void showInPdf(true)
+    // Only the tab in view follows the build, so a background tab never moves the PDF.
+    if (buildNumber && state.completedStatus === 'ready' && !document.hidden && document.hasFocus()) void showInPdf(true)
     buildNumber = state.buildNumber
     renderLog(state)
   }

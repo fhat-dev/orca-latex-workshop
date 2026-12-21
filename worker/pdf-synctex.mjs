@@ -7,6 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { isInside } from './files.mjs'
 
+const PREVIEW_TTL_MS = 90_000
+const FRESH_MS = 3_000
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 async function readLines(file) {
@@ -141,7 +143,8 @@ export async function forwardSync(session, { file, line, auto = false } = {}, ru
   if (!point?.boxes.length) throw new Error(`SyncTeX did not find ${file} in the latest PDF.`)
   session.synctexTarget = { id: randomUUID(), revision: revision.id, page: point.page, boxes: point.boxes, at: Date.now() }
   const now = Date.now()
-  const viewers = [...(session.previews?.values() ?? [])].filter((preview) => preview.expires > now).length
+  // A browser review polls every 750 ms and its entry expires 90 s after the last poll.
+  const viewers = [...(session.previews?.values() ?? [])].filter((preview) => preview.expires > now + PREVIEW_TTL_MS - FRESH_MS).length
   const result = { page: point.page, viewers }
   // Only on request: an external viewer usually takes the focus.
   if (!auto) {
