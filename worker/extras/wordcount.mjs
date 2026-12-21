@@ -42,12 +42,16 @@ export function describeCount(count, label) {
   return lines.join('\n')
 }
 
-/** A .tex file inside the worktree, as a path relative to it, or null. */
+const TEX_FILE = /\.(?:tex|ltx)$/i
+// Windows caps a command line at 32,767 characters; leave room for texcount's path and options.
+const ARGUMENT_BUDGET = 24_000
+
+/** A .tex or .ltx file inside the worktree, as a path relative to it, or null. */
 async function texFileInside(base, relative) {
-  if (typeof relative !== 'string' || !/\.tex$/i.test(relative) || path.isAbsolute(relative)) return null
+  if (typeof relative !== 'string' || !TEX_FILE.test(relative) || path.isAbsolute(relative)) return null
   const absolute = path.resolve(base, relative)
   const real = await realpath(absolute).catch(() => null)
-  if (!real || !/\.tex$/i.test(real) || !isInside(base, absolute) || !isInside(base, real)) return null
+  if (!real || !TEX_FILE.test(real) || !isInside(base, absolute) || !isInside(base, real)) return null
   if (!(await stat(real).catch(() => null))?.isFile()) return null
   return path.relative(base, real)
 }
@@ -77,7 +81,14 @@ export async function countTarget(document, scope, { index = indexProject, signa
     const file = await texFileInside(base, String(entry.path).split('/').join(path.sep))
     if (file && !files.includes(file)) files.push(file)
   }
-  return { scope: 'project', relative: root, cwd: base, files: files.map(asArgument) }
+  const kept = []
+  let length = 0
+  for (const file of files.map(asArgument)) {
+    length += file.length + 3
+    if (length > ARGUMENT_BUDGET) break
+    kept.push(file)
+  }
+  return { scope: 'project', relative: root, cwd: base, files: kept, skipped: files.length - kept.length }
 }
 
 export async function countWords(document, { scope = 'project', texBinDir = '', signal, index } = {}) {
@@ -88,6 +99,7 @@ export async function countWords(document, { scope = 'project', texBinDir = '', 
   try {
     const { stdout } = await runTool(tool, texcountArgs(target.files), { cwd: target.cwd, signal })
     const count = parseTexcount(stdout)
+    if (count && target.skipped) count.errors.push(`${target.skipped} more input${target.skipped === 1 ? '' : 's'} not counted (too many files)`)
     return count ? { count, target } : { error: 'texcount gave no count.', target }
   } catch (error) {
     if (signal?.aborted) throw error

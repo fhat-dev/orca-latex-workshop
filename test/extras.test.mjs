@@ -99,7 +99,7 @@ test('word count targets stay inside the worktree and fall back to the project',
   const dot = (file) => '.' + path.sep + file
   assert.deepEqual(await countTarget({ session, sourceFile: path.join('paper', 'ch1.tex') }, 'project'), {
     scope: 'project', relative: path.join('paper', 'main.tex'), cwd: directory,
-    files: [dot(path.join('paper', 'main.tex')), dot(path.join('paper', 'ch1.tex'))]
+    files: [dot(path.join('paper', 'main.tex')), dot(path.join('paper', 'ch1.tex'))], skipped: 0
   })
   assert.deepEqual(await countTarget({ session, sourceFile: path.join('paper', 'ch1.tex') }, 'file'), {
     scope: 'file', relative: path.join('paper', 'ch1.tex'), cwd: directory, files: [dot(path.join('paper', 'ch1.tex'))]
@@ -115,6 +115,20 @@ test('word count targets stay inside the worktree and fall back to the project',
   assert.deepEqual((await countTarget({ session, sourceFile: null }, 'project', { index })).files,
     [dot(path.join('paper', 'main.tex')), dot(path.join('paper', 'ch1.tex'))])
   assert.equal(await countTarget({ session: fakeSession(directory, 'gone.tex'), sourceFile: null }, 'project'), null)
+})
+
+test('word count accepts .ltx files and caps the texcount command line', async (t) => {
+  const many = Object.fromEntries(Array.from({ length: 1200 }, (_, i) => [`chapters/part-${String(i).padStart(4, '0')}.tex`, 'x']))
+  const directory = await tempProject(t, { 'book.ltx': 'x', 'extra.ltx': 'y', ...many })
+  const session = fakeSession(directory, 'book.ltx')
+  const dot = (file) => '.' + path.sep + file
+  const ltx = await countTarget({ session, sourceFile: null }, 'project', { index: async () => ({ files: [{ path: 'extra.ltx', kind: 'tex' }] }) })
+  assert.deepEqual(ltx.files, [dot('book.ltx'), dot('extra.ltx')])
+  assert.equal(ltx.skipped, 0)
+  const index = async () => ({ files: Object.keys(many).map((file) => ({ path: file, kind: 'tex' })) })
+  const capped = await countTarget({ session, sourceFile: null }, 'project', { index })
+  assert.ok(capped.skipped > 0 && capped.files.length + capped.skipped === 1201)
+  assert.ok(capped.files.join(' ').length < 25_000)
 })
 
 test('the active document follows the focused editor, then the visible one, and forgets closed ones', () => {
