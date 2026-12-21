@@ -95,7 +95,7 @@ async function fileInfo(file) {
  * Runs `command` for `root` and collects the PDF, SyncTeX file and log it wrote, with the same
  * result shape as compileDocument.
  */
-export async function runExternalBuild({ command, outDirSetting = '', root, projectRoot, outDir, base, searchDirs, searchPaths, signal, jobname }) {
+export async function runExternalBuild({ command, outDirSetting = '', root, projectRoot, outDir, base, searchDirs, searchPaths, signal, jobname, keepIssue }) {
   const started = Date.now()
   const tmpDir = path.join(base, 'tmp')
   await Promise.all([mkdir(outDir, { recursive: true }), mkdir(tmpDir, { recursive: true })])
@@ -127,7 +127,8 @@ export async function runExternalBuild({ command, outDirSetting = '', root, proj
   const outputFolder = pdfPath ? path.dirname(pdfPath) : target
   const log = await readFile(path.join(outputFolder, name + '.log'), 'utf8').catch(() => '')
   const dir = path.dirname(root)
-  const issues = parseLog(log).map((issue) => {
+  // keepIssue: the log filter compileDocument also gets (badbox and exclusion settings).
+  const issues = parseLog(log, { keep: keepIssue }).map((issue) => {
     if (!issue.file) return issue
     const relative = path.relative(dir, path.resolve(dir, issue.file))
     return { ...issue, file: relative.startsWith('..') || path.isAbsolute(relative) ? issue.file : slash(relative) }
