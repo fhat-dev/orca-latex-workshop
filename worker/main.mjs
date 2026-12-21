@@ -5,6 +5,7 @@ import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { git, isInside } from './files.mjs'
+import { notifyBuild } from './log/notify.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
 
@@ -66,6 +67,7 @@ export default async function activate(orca) {
       const directory = path.join(os.homedir(), '.local', 'share', 'orca-latex-workshop', key)
       const session = new Session({ workspace: row, root, directory, settings })
       session.onIdle = () => sessions.delete(key)
+      session.onBuilt = () => void notifyBuild(orca, session)
       const pending = session.open({ build: false }).then(() => ({ session })).catch((error) => {
         sessions.delete(key)
         session.close()

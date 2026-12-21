@@ -121,6 +121,15 @@
         "default": "",
         "placeholder": "^Datamodel:",
         "maxLength": 500
+      },
+      {
+        "key": "logNotify",
+        "title": "Notify about build problems",
+        "description": "Show a desktop notification when a preview build has errors, or errors and warnings. The same message is not repeated on the next build.",
+        "type": "string",
+        "enum": ["off", "errors", "warnings"],
+        "enumLabels": ["Off", "Errors", "Errors and warnings"],
+        "default": "off"
       }
     ],
     "customEditors": [

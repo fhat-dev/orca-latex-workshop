@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { buildSnapshot } from '../worker/build.mjs'
+import { Session } from '../worker/session.mjs'
 import { issueFilter } from '../worker/log/filter.mjs'
+import { buildNotification, notifyBuild } from '../worker/log/notify.mjs'
 import { parseLog } from '../worker/logparse.mjs'
 import { bibIssues, findEntryLine, parseBiberLog, parseBibtexLog } from '../worker/log/biblog.mjs'
 import { detectTools } from '../worker/tools.mjs'
@@ -257,4 +259,68 @@ test('the raw log keeps its exact text and groups highlighted lines', (t) => {
   assert.equal(children.map(({ textContent }) => textContent).join(''), text)
   assert.deepEqual(children.map(({ className }) => className ?? null),
     [null, 'log-error', 'log-context', null])
+})
+
+test('build notifications: off by default, errors or warnings, with the first message', () => {
+  const warning = { severity: 'warning', file: 'main.tex', line: 4, message: 'Reference `x\' undefined' }
+  const error = { severity: 'error', file: 'chapters/a.tex', line: 12, message: 'Undefined control sequence.' }
+  const failed = { completedStatus: 'failed', issues: [error, { ...error, line: 13 }, warning], error: 'x' }
+  const warned = { completedStatus: 'ready', issues: [warning], error: null }
+  assert.equal(buildNotification(failed, 'paper/main.tex', undefined), null)
+  assert.equal(buildNotification(failed, 'paper/main.tex', 'off'), null)
+  assert.deepEqual(buildNotification(failed, 'paper/main.tex', 'errors'), {
+    title: 'LaTeX build failed · main.tex',
+    body: 'chapters/a.tex:12: Undefined control sequence. (and 1 more)',
+    key: 'LaTeX build failed · main.tex\nchapters/a.tex:12: Undefined control sequence. (and 1 more)'
+  })
+  assert.equal(buildNotification(warned, 'main.tex', 'errors'), null)
+  assert.equal(buildNotification(warned, 'main.tex', 'warnings').title, 'LaTeX build: 1 warning · main.tex')
+  const bare = buildNotification({ completedStatus: 'failed', issues: [], error: 'pdflatex is not installed.' }, 'main.tex', 'errors')
+  assert.equal(bare.body, 'pdflatex is not installed.')
+  const long = buildNotification({ completedStatus: 'failed', issues: [{ ...error, file: null, message: 'x'.repeat(500) }] }, 'main.tex', 'errors')
+  assert.equal(long.body.length, 200)
+})
+
+test('build notifications are not repeated until a clean build', async () => {
+  const shown = []
+  const orca = { host: { call: async (method, params) => { shown.push([method, params.title]) } } }
+  const session = {
+    root: 'main.tex', settings: { logNotify: 'errors' }, signal: new AbortController().signal,
+    state: { completedStatus: 'failed', issues: [{ severity: 'error', file: null, line: null, message: 'Boom' }] },
+    buildState() { return this.state }
+  }
+  await notifyBuild(orca, session)
+  await notifyBuild(orca, session)
+  assert.equal(shown.length, 1)
+  assert.deepEqual(shown[0], ['notifications.show', 'LaTeX build failed · main.tex'])
+  const failing = session.state
+  session.state = { completedStatus: 'ready', issues: [] }
+  await notifyBuild(orca, session)
+  session.state = failing
+  await notifyBuild(orca, session)
+  assert.equal(shown.length, 2)
+  // A host failure is logged, not thrown.
+  const logged = []
+  session.state = { completedStatus: 'failed', issues: [], error: 'Other' }
+  await notifyBuild({ host: { call: async () => { throw new Error('denied') } }, log: (m) => logged.push(m) }, session)
+  assert.match(logged[0], /denied/)
+})
+
+test('a session reports each finished build to onBuilt', async (t) => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-onbuilt-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'main.tex'), '\\documentclass{article}\\begin{document}\\undefinedmacro\\end{document}\n')
+  const session = new Session({ workspace: { path: source }, root: 'main.tex', directory: path.join(directory, 'data'),
+    settings: { autoCompile: false, texBinDir: path.join(directory, 'no-tex') } })
+  await session.open({ build: false })
+  t.after(() => session.close())
+  const seen = []
+  session.onBuilt = () => seen.push(session.buildState())
+  session.pending = { automatic: false, due: Date.now() }
+  await session.build()
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].completedStatus, 'failed')
+  assert.equal(seen[0].buildNumber, 1)
 })
