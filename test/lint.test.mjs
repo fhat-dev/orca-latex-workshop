@@ -171,7 +171,8 @@ test('a preview build carries lint results in its build state', { timeout: 60_00
 })
 
 test('project index stub follows inputs, strips comments and verbatim, reads bib files', async (t) => {
-  const { indexProject, stripTex } = await import('../worker/project-index.mjs')
+  const { indexProject } = await import('../worker/project-index.mjs')
+  const { stripTex } = await import('../worker/lint/source-text.mjs')
   const { duplicateLabels } = await import('../worker/lint/labels.mjs')
   const directory = await tempDir(t)
   await mkdir(path.join(directory, 'paper', 'chapters'), { recursive: true })

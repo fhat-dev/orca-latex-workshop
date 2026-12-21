@@ -2,7 +2,7 @@
 // cited, and citations missing from it. Their places come from the project index.
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { lineLocator, stripTex } from '../project-index.mjs'
+import { lineLocator, stripTex } from './source-text.mjs'
 import { findTool, runTool } from './tools.mjs'
 
 /** Keys from checkcites' report: { unused: [], undefined: [] }. */

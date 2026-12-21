@@ -1,68 +1,17 @@
 // Minimal version; Section 5 replaces this file.
 // Implements only what lint needs from the shared interface: files, labels and bib entries.
+// Lint keeps its own copies of the text helpers (worker/lint/source-text.mjs).
 // indexProject({ root, rootFile, signal }) → Promise<ProjectIndex>
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { lineLocator, stripTex } from './lint/source-text.mjs'
 
 const MAX_FILES = 2000
 const MAX_BYTES = 8 * 1024 * 1024
-const VERBATIM = /^(?:verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted|comment|filecontents\*?)$/
 
 function inside(root, file) {
   const relative = path.relative(root, file)
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
-}
-
-/** Removes comments and verbatim-like environments, keeping every line (and line numbers). */
-export function stripTex(text) {
-  const lines = text.split(/\r?\n/)
-  let verbatim = null
-  return lines.map((line) => {
-    if (verbatim) {
-      const end = line.indexOf(`\\end{${verbatim}}`)
-      if (end < 0) return ''
-      verbatim = null
-      line = line.slice(end)
-    }
-    let out = ''
-    for (let i = 0; i < line.length; i += 1) {
-      const char = line[i]
-      if (char === '\\') {
-        out += line.slice(i, i + 2)
-        i += 1
-      } else if (char === '%') {
-        break
-      } else {
-        out += char
-      }
-    }
-    const begin = /\\begin\{([^}]+)\}/g
-    for (const match of out.matchAll(begin)) {
-      if (!VERBATIM.test(match[1])) continue
-      const rest = out.slice(match.index + match[0].length)
-      if (!rest.includes(`\\end{${match[1]}}`)) {
-        verbatim = match[1]
-        return out.slice(0, match.index + match[0].length)
-      }
-    }
-    return out
-  }).join('\n')
-}
-
-/** Maps a character offset in `text` to its 1-based line. */
-export function lineLocator(text) {
-  const starts = [0]
-  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1)
-  return (offset) => {
-    let low = 0
-    let high = starts.length - 1
-    while (low < high) {
-      const middle = (low + high + 1) >> 1
-      if (starts[middle] <= offset) low = middle
-      else high = middle - 1
-    }
-    return low + 1
-  }
 }
 
 const INPUTS = /\\(input|include|subfile|import|subimport|includefrom|subincludefrom|inputfrom|subinputfrom)\*?\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?/g
