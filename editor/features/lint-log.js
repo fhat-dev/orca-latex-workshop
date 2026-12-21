@@ -47,11 +47,12 @@ function row({ source, severity, file, line, column, code, message }, open) {
  */
 let shown
 
-export function renderLint(lint, { open, fix }) {
+export function renderLint(lint, { open, fix, scope = '' }) {
   const section = document.getElementById('lint')
   if (!section) return
   // Called on every build-state poll; redraw only when the result changes.
-  const key = lint ? `${lint.buildNumber}:${lint.running ? 'running' : 'done'}` : 'off'
+  // `scope` (the review session) changes when the editor switches to another root document.
+  const key = `${scope}|` + (lint ? `${lint.buildNumber}:${lint.running ? 'running' : 'done'}` : 'off')
   if (key === shown) return
   shown = key
   section.hidden = !lint

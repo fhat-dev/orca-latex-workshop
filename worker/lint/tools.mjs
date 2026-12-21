@@ -89,7 +89,11 @@ export function runTool(command, args, { cwd, env, signal, input, timeoutMs = TO
     const stderr = collector()
     child.stdout.on('data', (chunk) => stdout.add(chunk))
     child.stderr.on('data', (chunk) => stderr.add(chunk))
-    const kill = () => child.kill('SIGKILL')
+    let killed = false
+    const kill = () => {
+      killed = true
+      child.kill('SIGKILL')
+    }
     const timer = setTimeout(() => {
       timedOut = true
       kill()
@@ -105,6 +109,13 @@ export function runTool(command, args, { cwd, env, signal, input, timeoutMs = TO
     }
     child.on('error', (error) => done(-1, error.message))
     child.on('close', (code) => done(code ?? -1))
+    // A grandchild can keep the pipes open after a kill: settle when the child itself exits.
+    child.on('exit', (code) => {
+      if (!killed) return
+      child.stdout.destroy()
+      child.stderr.destroy()
+      done(code ?? -1)
+    })
     if (input !== undefined) {
       child.stdin.on('error', () => {})
       child.stdin.end(input)

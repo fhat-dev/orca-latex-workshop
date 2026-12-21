@@ -144,7 +144,7 @@ function renderBuild(state) {
     renderLog(state)
   }
   // Lint can finish after its build: render it whenever it changes.
-  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix') })
+  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix'), scope: entry?.key })
   updateDiagnosisButton()
 }
 

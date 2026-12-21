@@ -268,3 +268,10 @@ test('tex fixes split CRLF text into paragraphs', async () => {
   assert.equal(fixTex('a $x$ b\r\n\r\nc $y\r\n', texFixes('inline-math')), 'a \\(x\\) b\r\n\r\nc $y\r\n')
   assert.equal(fixTex('a $x$ b\r\n \r\nc $y\r\n', texFixes('inline-math')), 'a \\(x\\) b\r\n \r\nc $y\r\n')
 })
+
+test('code environment detection is fast on long whitespace runs', async () => {
+  const { definedCodeEnvironments } = await import('../worker/format/tex-fixes.mjs')
+  const started = Date.now()
+  definedCodeEnvironments('\\newminted' + ' '.repeat(80_000) + 'x')
+  assert.ok(Date.now() - started < 500)
+})

@@ -17,7 +17,7 @@ export function definedCodeEnvironments(text) {
   const names = new Set()
   const add = (name) => name?.trim() && names.add(name.trim())
   for (const match of text.matchAll(/\\(?:lstnewenvironment|DefineVerbatimEnvironment|newtcblisting|renewtcblisting|NewTCBListing|RenewTCBListing|DeclareTCBListing|newverbatim)\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}/g)) add(match[1])
-  for (const match of text.matchAll(/\\newminted\s*(?:\[([^\]]*)\])?\s*\{([^}]+)\}/g)) {
+  for (const match of text.matchAll(/\\newminted\s*(?:\[([^\]]*)\]\s*)?\{([^}]+)\}/g)) {
     if (match[1]) add(match[1])
     else add(`${match[2].trim()}code`)
   }
