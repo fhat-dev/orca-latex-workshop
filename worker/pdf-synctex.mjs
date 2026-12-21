@@ -1,7 +1,9 @@
 // PDF ↔ source navigation with SyncTeX: inverse search from a click in the browser review,
 // forward search from the LaTeX Review editor, and the PDF view settings the browser applies.
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, realpath, stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { isInside } from './files.mjs'
 
@@ -58,12 +60,71 @@ export async function inverseSync(session, input, openSource) {
 const relativeTex = (file) => typeof file === 'string' && /\.tex$/i.test(file) && !path.isAbsolute(file) &&
   !/^[A-Za-z]:/.test(file) && !file.split(/[/\\]/).includes('..')
 
+/** Splits a command line into arguments like a shell would for quotes, without running one. */
+export function splitCommandLine(text) {
+  const args = []
+  let current = null
+  let quote = null
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (quote) {
+      if (char === quote) quote = null
+      else if (char === '\\' && quote === '"' && text[index + 1] === '"') current += text[++index]
+      else current += char
+    } else if (char === '"' || char === "'") {
+      quote = char
+      current ??= ''
+    } else if (/\s/.test(char)) {
+      if (current !== null) args.push(current)
+      current = null
+    } else {
+      current = (current ?? '') + char
+    }
+  }
+  if (quote) throw new Error('The external PDF viewer command has an unclosed quote.')
+  if (current !== null) args.push(current)
+  return args
+}
+
+function launch(program, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true })
+    child.once('error', reject)
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
+
+/**
+ * Runs the external PDF viewer command, if one is set, on a stable copy of the latest PDF and its
+ * SyncTeX file, so a viewer that reloads on change keeps one window. No shell is involved.
+ */
+export async function openExternalViewer(session, revision, { file, line, page }, run = launch) {
+  const command = String(session.settings?.pdfExternalViewer ?? '').trim()
+  if (!command) return null
+  let [program, ...args] = splitCommandLine(command)
+  if (program?.startsWith('~/')) program = path.join(os.homedir(), program.slice(2))
+  if (!program || !path.isAbsolute(program)) throw new Error('Set the external PDF viewer to an absolute program path.')
+  if (!(await stat(program).catch(() => null))?.isFile()) throw new Error(`The external PDF viewer ${program} was not found.`)
+  const folder = path.join(session.directory, 'external')
+  await mkdir(folder, { recursive: true, mode: 0o700 })
+  const name = path.basename(revision.root, path.extname(revision.root))
+  const pdf = path.join(folder, name + '.pdf')
+  await copyFile(revision.pdf, pdf)
+  await copyFile(revision.synctex, path.join(folder, name + '.synctex.gz')).catch(() => {})
+  const values = { '%PDF%': pdf, '%TEX%': file, '%LINE%': String(line), '%PAGE%': String(page) }
+  await run(program, args.map((arg) => arg.replace(/%(?:PDF|TEX|LINE|PAGE)%/g, (token) => values[token])))
+  return { opened: true }
+}
+
 /**
  * Where a source line landed in the latest PDF. Stores it as the browser's next target and
  * reports how many browser previews are open to show it. With `auto` (after a build) it only
  * runs when the after-build setting is on.
  */
-export async function forwardSync(session, { file, line, auto = false } = {}) {
+export async function forwardSync(session, { file, line, auto = false } = {}, run = launch) {
   if (auto && session.settings?.synctexAfterBuild !== true) return { skipped: true }
   if (!relativeTex(file) || !Number.isSafeInteger(line) || line < 1) {
     throw new Error('Open a .tex file of this worktree to find it in the PDF.')
@@ -81,7 +142,14 @@ export async function forwardSync(session, { file, line, auto = false } = {}) {
   session.synctexTarget = { id: randomUUID(), revision: revision.id, page: point.page, boxes: point.boxes, at: Date.now() }
   const now = Date.now()
   const viewers = [...(session.previews?.values() ?? [])].filter((preview) => preview.expires > now).length
-  return { page: point.page, viewers }
+  const result = { page: point.page, viewers }
+  // Only on request: an external viewer usually takes the focus.
+  if (!auto) {
+    const external = await openExternalViewer(session, revision, { file: snapshotFile, line: point.line, page: point.page }, run)
+      .catch((error) => ({ error: error.message }))
+    if (external) result.external = external
+  }
+  return result
 }
 
 const choice = (value, allowed, fallback) => allowed.includes(value) ? value : fallback

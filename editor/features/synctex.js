@@ -15,7 +15,8 @@ export function cursorLine(view) {
 /** What to tell the user about a forward search result. */
 export function describeForward(result) {
   if (!result || result.skipped) return ''
-  return result.viewers ? '' : `Page ${result.page}. Open in browser to see it.`
+  if (result.external?.error) return result.external.error
+  return result.viewers || result.external ? '' : `Page ${result.page}. Open in browser to see it.`
 }
 
 /**

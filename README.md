@@ -71,6 +71,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | PDF color filter | (none) | Tunes the inversion, for example `invert=90 brightness=110 sepia=10`; also `grayscale` and `hue` (degrees) |
 | PDF zoom, PDF scrolling, PDF spreads | Viewer default | How the browser PDF first opens |
 | Open PDF thumbnails | Off | Opens the thumbnails sidebar with the browser PDF |
+| External PDF viewer | (none) | A program **Show in PDF** also runs, such as Skim's `displayline` |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -96,6 +97,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Navigation uses the SyncTeX data of the latest PDF, or of the PDF you are looking at for a click. If the file changed since that build, Workshop finds the same line by its text, or says the line is approximate.
 - Only `.tex` files in the worktree open. Text from a class, a package or a file outside the worktree shows a message instead.
 - **PDF zoom**, **PDF scrolling**, **PDF spreads** and **Open PDF thumbnails** set how the browser PDF first opens. A rebuild keeps the zoom, position, layout, spreads and thumbnails you chose in the viewer.
+- To use another PDF viewer as well, set **External PDF viewer** to its command line, starting with the program's absolute path. **Show in PDF** runs it on a copy of the latest PDF (the same file each time, so the viewer can reload it) with `%PDF%`, `%TEX%`, `%LINE%` and `%PAGE%` replaced. For Skim: `/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%`. `%TEX%` is the file in the build snapshot, as SyncTeX knows it. Clicking in an external viewer does not jump back to Orca.
 - For reading in the dark, set **PDF colors** to **Invert in dark mode** or **Always invert**. Comment highlights keep their colors. Changes apply to an open browser review within a second.
 
 </details>
@@ -150,6 +152,7 @@ LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as yo
 
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
+- **External PDF viewer.** Only if you set one, **Show in PDF** runs that program with the arguments you gave, without a shell.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.
 - **Network.** The browser review page is served on a private loopback address (`127.0.0.1`) with a random per-session key. The plugin makes no other network connections and collects no analytics.

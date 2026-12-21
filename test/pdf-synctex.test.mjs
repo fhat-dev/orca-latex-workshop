@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { forwardSync, inverseSync, mapSnapshotLine, pdfFilterCss, pdfState, registerPdfSynctex } from '../worker/pdf-synctex.mjs'
+import { forwardSync, inverseSync, mapSnapshotLine, openExternalViewer, pdfFilterCss, pdfState, registerPdfSynctex, splitCommandLine } from '../worker/pdf-synctex.mjs'
+import { describeForward } from '../editor/features/synctex.js'
 import { pdfViewCss, prepareView, viewDefaults } from '../browser/pdf-view.js'
 import { clampToPage, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
@@ -44,11 +46,14 @@ async function fixture(t) {
     [path.join(snapshot, 'main.tex'), path.join(snapshot, 'chapters', 'one.tex'), path.join(snapshot, 'style.sty'), '/usr/share/texmf/article.cls'],
     [[1, 3, 72, 100, 200], [2, 1, 72, 120, 200], [2, 2, 72, 140, 200], [2, 3, 72, 160, 200], [3, 1, 72, 180, 200], [4, 1, 72, 200, 200]]
   )))
-  const revision = { id: randomUUID(), snapshot, root: path.join(snapshot, 'main.tex'), synctex }
+  const pdf = path.join(output, 'main.pdf')
+  await writeFile(pdf, '%PDF-1.5 fixture\n')
+  const revision = { id: randomUUID(), snapshot, root: path.join(snapshot, 'main.tex'), pdf, synctex }
   const sync = createSynctex({ synctexPath: synctex, rootDir: snapshot })
   const opened = []
   const session = {
     workspace: { id: 'w', path: worktree },
+    directory: path.join(directory, 'session'),
     settings: {},
     async revision(id) {
       if (id !== revision.id) throw new Error('Unknown PDF revision.')
@@ -257,4 +262,52 @@ test('viewer defaults apply to the first PDF and the reader choices survive a re
 
   const broken = { get: () => { throw new Error('not ready') } }
   assert.doesNotThrow(() => prepareView({ scope: broken, view: view({}) }))
+})
+
+test('an external viewer command runs without a shell on a stable PDF copy', async (t) => {
+  assert.deepEqual(splitCommandLine('/bin/viewer -r %LINE% %PDF% %TEX%'), ['/bin/viewer', '-r', '%LINE%', '%PDF%', '%TEX%'])
+  assert.deepEqual(splitCommandLine('"/Applications/My Viewer.app/x" --forward "%LINE%:0:%TEX%" \'a b\' ""'),
+    ['/Applications/My Viewer.app/x', '--forward', '%LINE%:0:%TEX%', 'a b', ''])
+  assert.deepEqual(splitCommandLine('a "say \\"hi\\"" $(rm) ; b'), ['a', 'say "hi"', '$(rm)', ';', 'b'])
+  assert.throws(() => splitCommandLine('a "open'), /unclosed quote/)
+
+  const { directory, revision, session } = await fixture(t)
+  session.latest = revision
+  const file = path.join('chapters', 'one.tex')
+  const runs = []
+  const fake = async (program, args) => { runs.push([program, args]) }
+
+  // Off by default, and never after a build.
+  assert.equal((await forwardSync(session, { file, line: 2 }, fake)).external, undefined)
+  session.settings = { pdfExternalViewer: `${process.execPath} -r %LINE% %PDF% "%TEX%" %PAGE%`, synctexAfterBuild: true }
+  assert.equal((await forwardSync(session, { file, line: 2, auto: true }, fake)).external, undefined)
+  assert.equal(runs.length, 0)
+
+  const result = await forwardSync(session, { file, line: 2 }, fake)
+  assert.deepEqual(result.external, { opened: true })
+  const stable = path.join(session.directory, 'external', 'main.pdf')
+  assert.deepEqual(runs[0], [process.execPath, ['-r', '2', stable, path.join(revision.snapshot, file), '1']])
+  assert.equal(await readFile(stable, 'utf8'), '%PDF-1.5 fixture\n')
+  assert.ok(await readFile(path.join(session.directory, 'external', 'main.synctex.gz')))
+
+  session.settings = { pdfExternalViewer: 'displayline %PDF%' }
+  assert.match((await forwardSync(session, { file, line: 2 }, fake)).external.error, /absolute program path/)
+  session.settings = { pdfExternalViewer: path.join(directory, 'missing-viewer') + ' %PDF%' }
+  assert.match((await forwardSync(session, { file, line: 2 }, fake)).external.error, /was not found/)
+  assert.equal(describeForward({ page: 1, viewers: 0, external: { error: 'No viewer.' } }), 'No viewer.')
+  assert.equal(describeForward({ page: 1, viewers: 0, external: { opened: true } }), '')
+  assert.equal(describeForward({ page: 3, viewers: 0 }), 'Page 3. Open in browser to see it.')
+  assert.equal(describeForward({ skipped: true }), '')
+
+  // The real launcher passes each argument as is: here Node writes them to a file.
+  const out = path.join(directory, 'args.json')
+  const script = "require('fs').writeFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)))"
+  await openExternalViewer({ ...session, settings: { pdfExternalViewer: `"${process.execPath}" -e "${script}" "${out}" %LINE% "x;%PAGE%"` } },
+    revision, { file: 'a b.tex', line: 7, page: 2 })
+  let written
+  for (let attempt = 0; attempt < 50 && !written; attempt += 1) {
+    written = await readFile(out, 'utf8').catch(() => null)
+    if (!written) await delay(100)
+  }
+  assert.deepEqual(JSON.parse(written), ['7', 'x;2'])
 })

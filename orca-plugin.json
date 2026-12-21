@@ -160,6 +160,15 @@
         "description": "Open the thumbnails sidebar when the browser PDF first opens.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "pdfExternalViewer",
+        "title": "External PDF viewer",
+        "description": "Optional. Show in PDF also runs this program, without a shell, on a copy of the latest PDF. Start with its absolute path; %PDF%, %TEX%, %LINE% and %PAGE% are replaced. For Skim: /Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%",
+        "type": "string",
+        "default": "",
+        "placeholder": "/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%",
+        "maxLength": 1000
       }
     ],
     "customEditors": [
