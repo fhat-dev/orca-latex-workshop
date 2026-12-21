@@ -33,6 +33,8 @@ let requestInFlight = false
 let compileQueued = false
 let opening = false
 let diagnosisBusy = false
+// The agent picker serves both build diagnosis and lint fixes (editor/features/lint-log.js).
+let diagnosisRequest = 'review.diagnose'
 
 function toggleLog(show) {
   logToggle.setAttribute('aria-expanded', String(show))
@@ -117,7 +119,7 @@ function renderLog(state) {
   $('log-summary').textContent = 'No diagnostics for this build.'
   $('raw-log').hidden = !state.logTail
   $('output').textContent = state.logTail || ''
-  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line) })
+  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix') })
   if (failed) toggleLog(true)
 }
 
@@ -148,6 +150,7 @@ function renderBuild(state) {
 function updateDiagnosisButton() {
   const unavailable = diagnosisBusy || compile.disabled
   diagnose.disabled = unavailable
+  $('lint-fix').disabled = unavailable
   $('start-diagnosis').disabled = unavailable
 }
 
@@ -180,6 +183,9 @@ function showDiagnosisPicker(agents, previous) {
     return option
   })
   diagnosisOptions.replaceChildren(...options)
+  const fixing = diagnosisRequest === 'lint.fix'
+  $('diagnosis-title').textContent = fixing ? 'Fix lint with an agent' : 'Diagnose with an agent'
+  $('start-diagnosis').textContent = fixing ? 'Start fixing' : 'Start diagnosis'
   diagnosisPickerStatus.textContent = ''
   if (!$('log').hidden && !diagnosisPicker.open) {
     diagnosisPicker.showModal()
@@ -187,14 +193,15 @@ function showDiagnosisPicker(agents, previous) {
   }
 }
 
-async function sendDiagnosis(agent = null) {
+async function sendDiagnosis(agent = null, request = diagnosisRequest) {
   if (!entry || !buildNumber || diagnosisBusy || compile.disabled) return
+  diagnosisRequest = request
   diagnosisBusy = true
   const message = diagnosisPicker.open ? diagnosisPickerStatus : diagnosisStatus
   message.textContent = agent ? 'Starting diagnosis…' : 'Checking for an existing diagnosis…'
   updateDiagnosisButton()
   try {
-    const result = await orca.plugin.request('review.diagnose', {
+    const result = await orca.plugin.request(request, {
       key: entry.key, buildNumber, agent
     }, { timeoutMs: 120_000 })
     if (result.outcome === 'pick') {
@@ -218,7 +225,7 @@ async function sendDiagnosis(agent = null) {
   }
 }
 
-diagnose.addEventListener('click', () => void sendDiagnosis())
+diagnose.addEventListener('click', () => void sendDiagnosis(null, 'review.diagnose'))
 diagnosisForm.addEventListener('submit', (event) => {
   event.preventDefault()
   const selected = new FormData(diagnosisForm).get('agent')

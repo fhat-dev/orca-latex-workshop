@@ -15,7 +15,8 @@ async function revealDiagnosis(workspace, diagnosis, outcome, agents) {
   return { outcome, diagnosis: title ? { ...diagnosis, title, tab: { ...diagnosis.tab, named: true } } : diagnosis, focused }
 }
 
-export async function diagnoseBuild(session, { buildNumber, agent }, agents = orcaAgents) {
+// `task` (optional) replaces what is checked, written and asked, e.g. lint fixes (worker/lint/fix.mjs).
+export async function diagnoseBuild(session, { buildNumber, agent, task }, agents = orcaAgents) {
   return session.serialize(async () => {
     const state = session.buildState()
     if (!Number.isSafeInteger(buildNumber) || buildNumber < 1 ||
@@ -23,12 +24,14 @@ export async function diagnoseBuild(session, { buildNumber, agent }, agents = or
       throw new Error('Wait for the latest build to finish, then request a diagnosis.')
     }
     const issues = state.issues.filter(({ severity }) => severity === 'error' || severity === 'warning')
-    if (!issues.length && state.completedStatus !== 'failed') {
+    if (task) task.check(state)
+    else if (!issues.length && state.completedStatus !== 'failed') {
       throw new Error('There are no build errors or warnings to diagnose.')
     }
+    const marker = task ? `${task.name}:${buildNumber}` : buildNumber
     const previous = session.diagnosis
     const current = previous && await agents.find(session.workspace, previous.tab)
-    if (current && session.diagnosedBuild === buildNumber) {
+    if (current && session.diagnosedBuild === marker) {
       return revealDiagnosis(session.workspace, previous, 'opened', agents)
     }
     if (current && current.state !== 'done') return revealDiagnosis(session.workspace, previous, 'busy', agents)
@@ -40,12 +43,12 @@ export async function diagnoseBuild(session, { buildNumber, agent }, agents = or
       if (!selected) throw new Error('Select an agent configured in Orca.')
     }
     const inputFile = path.join(session.directory, 'diagnoses', `${randomUUID()}.json`)
-    await writeJson(inputFile, {
+    await writeJson(inputFile, task ? task.payload(state, session) : {
       root: session.root, result: state.completedStatus, error: state.error,
       diagnostics: issues, logTail: state.logTail,
       ...(state.lint?.issues.length ? { lint: state.lint.issues } : {})
     })
-    const prompt = [
+    const prompt = task ? task.prompt({ current: Boolean(current), inputFile, root: session.root }) : [
       `${current ? 'Continue diagnosing' : 'Diagnose'} the LaTeX build for ${session.root} in this worktree.`,
       `Read the build diagnostics and TeX log excerpt from ${JSON.stringify(inputFile)}.`,
       'Inspect the current saved source as needed. It may have changed since the build.',
@@ -57,12 +60,12 @@ export async function diagnoseBuild(session, { buildNumber, agent }, agents = or
       const title = `LaTeX diagnosis · ${path.basename(session.root)}`
       const tab = await agents.start(session.workspace, selected.id, title, prompt)
       session.diagnosis = { tab, title, agent: selected.id, agentName: selected.name }
-      session.diagnosedBuild = buildNumber
+      session.diagnosedBuild = marker
       await writeJson(recordPath(session), session.diagnosis)
       return { outcome: 'started', diagnosis: session.diagnosis }
     }
     await agents.send(session.workspace, previous.tab, prompt)
-    session.diagnosedBuild = buildNumber
+    session.diagnosedBuild = marker
     return revealDiagnosis(session.workspace, previous, 'sent', agents)
   })
 }

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { registerFormatHooks } from './format/hooks.mjs'
+import { registerLintRequests } from './lint/fix.mjs'
 import { git, isInside } from './files.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
@@ -127,6 +128,8 @@ export default async function activate(orca) {
     if (!diagnosis) return result
     return { ...result, title: diagnosis.title, agentName: diagnosis.agentName, named: diagnosis.tab.named }
   })
+
+  registerLintRequests(orca, sessions)
 
   async function openSource(workspace, { file, line }) {
     if (typeof file !== 'string' || path.isAbsolute(file) || !/\.tex$/i.test(file) ||

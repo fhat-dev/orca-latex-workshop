@@ -259,3 +259,59 @@ test('checkcites runs after a successful build and finds unused and undefined ke
     'refs.bib:7 Reference "unused" is in the bibliography but never cited.'
   ])
 })
+
+test('lint fixes go to the diagnosis tab with the warnings and ask for edits', async (t) => {
+  const { Session } = await import('../worker/session.mjs')
+  const { fixLint, registerLintRequests } = await import('../worker/lint/fix.mjs')
+  const { diagnoseBuild } = await import('../worker/diagnose.mjs')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const directory = await tempDir(t)
+  const writer = path.join(directory, 'writer')
+  const cache = path.join(directory, 'review')
+  await mkdir(writer)
+  const session = new Session({ workspace: { id: 'writer', path: writer }, root: 'main.tex', directory: cache })
+  Object.assign(session, { status: 'ready', completedStatus: 'ready', buildNumber: 1, logTail: '' })
+  const starts = []
+  const sends = []
+  let status = null
+  const tab = { kind: 'chat', id: 'chat', named: true }
+  const agents = {
+    async list() { return [{ id: 'claude', name: 'Claude' }] },
+    async find() { return status },
+    async open() { return { focused: true } },
+    async start(workspace, agent, title, prompt) { starts.push({ title, prompt }); return tab },
+    async send(workspace, previous, prompt) { sends.push(prompt) }
+  }
+  await assert.rejects(fixLint(session, { buildNumber: 1, agent: 'claude' }, agents), /no lint warnings/)
+  const warning = { source: 'chktex', severity: 'warning', file: 'main.tex', line: 3, column: 5, code: 18, message: 'Quote' }
+  session.lint = { issues: [warning], notes: ['n'] }
+  // Build diagnosis still needs build issues; lint alone does not enable it.
+  await assert.rejects(diagnoseBuild(session, { buildNumber: 1, agent: 'claude' }, agents), /no build errors/)
+  assert.equal((await fixLint(session, { buildNumber: 1 }, agents)).outcome, 'pick')
+  assert.equal((await fixLint(session, { buildNumber: 1, agent: 'claude' }, agents)).outcome, 'started')
+  assert.equal(starts[0].title, 'LaTeX diagnosis · main.tex')
+  assert.match(starts[0].prompt, /^Fix the lint warnings for the LaTeX document main\.tex/)
+  assert.match(starts[0].prompt, /Edit the saved source files/)
+  const [input] = await readdir(path.join(cache, 'diagnoses'))
+  assert.ok(starts[0].prompt.includes(input))
+  assert.deepEqual(JSON.parse(await readFile(path.join(cache, 'diagnoses', input), 'utf8')), { root: 'main.tex', lint: [warning], notes: ['n'] })
+  status = { state: 'done' }
+  assert.equal((await fixLint(session, { buildNumber: 1 }, agents)).outcome, 'opened')
+
+  // A build diagnosis of the same build is a different request, sent to the same tab, with lint attached.
+  session.issues = [{ severity: 'warning', file: 'main.tex', line: 1, message: 'Undefined reference' }]
+  assert.equal((await diagnoseBuild(session, { buildNumber: 1 }, agents)).outcome, 'sent')
+  assert.match(sends[0], /Continue diagnosing/)
+  const files = await readdir(path.join(cache, 'diagnoses'))
+  const evidence = await Promise.all(files.map(async (file) => JSON.parse(await readFile(path.join(cache, 'diagnoses', file), 'utf8'))))
+  assert.deepEqual(evidence.find((item) => item.diagnostics)?.lint, [warning])
+
+  session.buildNumber = 2
+  assert.equal((await fixLint(session, { buildNumber: 2 }, agents)).outcome, 'sent')
+  assert.match(sends[1], /^Next, fix the lint warnings/)
+
+  let handler
+  const sessions = new Map([['k', Promise.resolve({ session })]])
+  registerLintRequests({ panels: { handle: (name, fn) => { assert.equal(name, 'lint.fix'); handler = fn } } }, sessions)
+  await assert.rejects(handler({ key: 'missing', buildNumber: 2 }), /session expired/)
+})

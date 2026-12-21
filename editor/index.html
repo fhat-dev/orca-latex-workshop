@@ -45,7 +45,12 @@
     <p id="log-summary">Compile to see the build log.</p>
     <ul id="issues" aria-label="Build diagnostics" hidden></ul>
     <section id="lint" aria-label="Lint" hidden>
-      <div class="lint-heading"><h3 class="lint-title">Lint</h3></div>
+      <div class="lint-heading">
+        <h3 class="lint-title">Lint</h3>
+        <button id="lint-fix" class="icon-button" type="button" aria-label="Fix lint with agent" title="Fix lint with agent" hidden>
+          <span class="agent-icon" aria-hidden="true"></span>
+        </button>
+      </div>
       <div class="lint-notes" role="status"></div>
       <ul class="lint-issues" aria-label="Lint warnings" hidden></ul>
     </section>

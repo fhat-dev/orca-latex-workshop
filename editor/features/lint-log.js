@@ -41,14 +41,20 @@ function row({ source, severity, file, line, column, code, message }, open) {
   return item
 }
 
-/** Shows `lint` ({ issues, notes } or null) in the `#lint` section of the build log. */
-export function renderLint(lint, { open }) {
+/**
+ * Shows `lint` ({ issues, notes } or null) in the `#lint` section of the build log. `fix` hands
+ * the warnings to an agent through the diagnosis picker.
+ */
+export function renderLint(lint, { open, fix }) {
   const section = document.getElementById('lint')
   if (!section) return
   section.hidden = !lint
   if (!lint) return
   const summary = lintSummary(lint)
   section.querySelector('.lint-title').textContent = summary ? 'Lint · ' + summary : 'Lint'
+  const fixButton = document.getElementById('lint-fix')
+  fixButton.hidden = !lint.issues.length
+  fixButton.onclick = fix
   const notes = section.querySelector('.lint-notes')
   const messages = [...lint.notes]
   if (!lint.issues.length && !messages.length) messages.push('No lint warnings.')
