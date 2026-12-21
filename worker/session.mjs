@@ -3,6 +3,7 @@ import { watch } from 'node:fs'
 import { mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
+import { ignoredChange } from './build-paths.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
 import { isInside, readJson, writeJson } from './files.mjs'
 import { Conflict, activeProposal, cleanupRunning, newCommentIds, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
@@ -151,6 +152,7 @@ export class Session {
     try {
       const watcher = watch(this.workspace.path, { recursive: true }, (_event, file) => {
         if (file?.split(/[/\\]/).includes('.git')) return
+        if (ignoredChange(this.settings.buildIgnore, file)) return
         this.schedule(this.settings.debounceMs ?? 300, true)
       })
       this.watcher = watcher

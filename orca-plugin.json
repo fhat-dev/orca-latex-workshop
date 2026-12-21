@@ -153,6 +153,15 @@
         "default": "",
         "placeholder": "styles, bib//",
         "maxLength": 1000
+      },
+      {
+        "key": "buildIgnore",
+        "title": "Files that don't trigger a build",
+        "description": "Comma-separated globs, relative to the worktree. Saving a matching file doesn't start an automatic build. A glob without / matches file names in any folder.",
+        "type": "string",
+        "default": "",
+        "placeholder": "data/**, *.csv",
+        "maxLength": 1000
       }
     ],
     "commands": [

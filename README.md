@@ -72,6 +72,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Use TeX and BIB option comments | Off | Follows `% !TEX options`, `% !BIB program` and `% !BIB options` |
 | Main document filter | (none) | Globs for files that may be main documents; `!` excludes |
 | Extra TeX and bibliography folders | (none) | More folders for TeX, BibTeX and Biber to search |
+| Files that don't trigger a build | (none) | Globs for files whose changes don't start an automatic build |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -87,6 +88,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
 - While a build runs, **Compile** becomes **Stop build**. **LaTeX: Stop build** in Orca's command palette stops every build in the current worktree. Stopping ends the TeX tools the build started and keeps the last PDF.
 - With **Use TeX and BIB option comments** on, comments in the first lines of the main document, before any other line, set build options as in VS Code's LaTeX Workshop: `% !TEX options = -halt-on-error -jobname=thesis` passes engine options (through `-latexoption` with `latexmk`), `% !BIB program = biber` picks `bibtex`, `bibtex8`, `bibtexu`, `upbibtex`, `pbibtex` or `biber`, and `% !BIB options = …` adds its options. A `% !BIB` comment builds without `latexmk`. Only known safe engine options are passed: `-halt-on-error`, `-jobname`, `-8bit`, `-etex`, `-src-specials`, `-kpathsea-debug`, `-enc`, `-mltex`, `-output-comment`, `-parse-first-line`, `-draftmode`, `-nosocket`, `-safer`, `-utc` and `-papersize`. Others, such as `-shell-escape` or XeLaTeX's `-output-driver`, are ignored with a warning in the build log.
+- **Files that don't trigger a build** skips automatic builds for changes to matching files, such as `data/**, *.csv` when a script writes results there. **Compile** and **Rebuild** still build.
 - **Main document filter** keeps files such as standalone figures from being taken for the main document: `!figures/**` excludes a folder, and `thesis.tex` alone allows only files with that name. An explicit `% !TEX root` comment still wins.
 - **Extra TeX and bibliography folders** adds shared style or `.bib` folders to the search path, for example `styles, bib//` (`//` searches subfolders). Relative folders are taken from the worktree.
 - A file that starts with `\documentclass[../main.tex]{subfiles}` builds on its own by default. Set **Build a subfile** to **Main document** to build the file it names instead, or to **Ask** to choose each time you open it.

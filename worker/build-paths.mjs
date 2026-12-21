@@ -24,6 +24,12 @@ export function pathGlob(glob) {
   return new RegExp(`^${body}$`)
 }
 
+/** A test for a `/`-separated path; a glob without `/` matches the file name in any folder. */
+function fileGlob(glob) {
+  const pattern = pathGlob(glob.replace(/^\.\//, ''))
+  return glob.includes('/') ? (file) => pattern.test(file) : (file) => pattern.test(file.split('/').pop())
+}
+
 /**
  * A test for worktree-relative paths from comma-separated globs: plain globs include, globs
  * starting with `!` exclude. With no plain glob every file is included. A glob without a `/`
@@ -31,10 +37,7 @@ export function pathGlob(glob) {
  */
 export function rootFilter(setting) {
   const items = list(setting)
-  const compile = (glob) => {
-    const pattern = pathGlob(glob.replace(/^\.\//, ''))
-    return glob.includes('/') ? (file) => pattern.test(file) : (file) => pattern.test(file.split('/').pop())
-  }
+  const compile = fileGlob
   const include = items.filter((item) => !item.startsWith('!')).map(compile)
   const exclude = items.filter((item) => item.startsWith('!')).map((item) => compile(item.slice(1).trim()))
   return (relative) => {
@@ -67,4 +70,19 @@ export function searchPaths(setting, snapshot) {
     dirs.push(recursive ? absolute + path.sep + path.sep : absolute)
   }
   return { dirs, warnings }
+}
+
+let ignoreCache = { setting: null, test: () => false }
+
+/**
+ * Whether a change to `file` (relative to the worktree) should not start an automatic build:
+ * it matches one of the buildIgnore setting's comma-separated globs.
+ */
+export function ignoredChange(setting, file) {
+  if (!setting || !file) return false
+  if (ignoreCache.setting !== setting) {
+    const tests = list(setting).map(fileGlob)
+    ignoreCache = { setting, test: (name) => tests.some((test) => test(name)) }
+  }
+  return ignoreCache.test(file.split(path.sep).join('/'))
 }

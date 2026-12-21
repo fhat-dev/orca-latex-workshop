@@ -354,3 +354,32 @@ test('extra search folders reach TeX', async (t) => {
   const found = await build({ buildSearchPaths: 'shared//' })
   assert.ok(found.revision, found.error)
 })
+
+test('changes to ignored files do not start an automatic build', { skip: process.platform === 'win32' }, async (t) => {
+  const { ignoredChange } = await import('../worker/build-paths.mjs')
+  assert.ok(ignoredChange('data/**, *.csv', path.join('data', 'raw', 'x.txt')))
+  assert.ok(ignoredChange('data/**, *.csv', path.join('results', 'table.csv')))
+  assert.ok(!ignoredChange('data/**, *.csv', 'main.tex'))
+  assert.ok(!ignoredChange('', 'main.tex'))
+
+  const directory = await tempDir(t, 'orca-build-ignore-')
+  const bin = await fakeBin(directory, { pdflatex: 'exit 1' })
+  const build = await session(t, directory, { engine: 'pdflatex', useLatexmk: false, texBinDir: bin, debounceMs: 0, buildIgnore: 'data/**, *.csv' })
+  await mkdir(path.join(build.workspace.path, 'data'))
+  build.ensureBuild()
+  // Settle: the file system may still report the files written before watching started.
+  let settled = -1
+  await waitFor(async () => {
+    const quiet = build.buildNumber > 0 && !build.building && !build.pending && build.buildNumber === settled
+    settled = build.buildNumber
+    if (!quiet) await delay(300)
+    return quiet
+  })
+  await writeFile(path.join(build.workspace.path, 'data', 'log.txt'), 'x')
+  await writeFile(path.join(build.workspace.path, 'table.csv'), 'x')
+  await delay(500)
+  assert.equal(build.buildNumber, settled)
+  assert.equal(build.pending, null)
+  await writeFile(path.join(build.workspace.path, 'main.tex'), '\\documentclass{article}\n')
+  await waitFor(() => build.buildNumber > settled)
+})
