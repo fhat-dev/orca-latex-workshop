@@ -163,7 +163,8 @@ async function compileOnce(options, format) {
   const started = Date.now()
   const dir = path.dirname(options.root)
   const file = path.basename(options.root)
-  const base = file.replace(/\.[^.]+$/, '')
+  // A -jobname from a % !TEX options comment renames every output.
+  const base = options.jobname ?? file.replace(/\.[^.]+$/, '')
   const outDir = options.outDir
   const pdfPath = path.join(outDir, `${base}.pdf`)
   const logPath = path.join(outDir, `${base}.log`)
@@ -174,6 +175,8 @@ async function compileOnce(options, format) {
   const common = ['-interaction=nonstopmode', '-file-line-error', '-synctex=1', '-recorder']
   common.push(options.shellEscape ? '-shell-escape' : '-no-shell-escape')
   if (outDir !== dir) common.push(`-output-directory=${outDir}`)
+  if (options.jobname) common.push(`-jobname=${options.jobname}`)
+  const engineOptions = options.engineOptions ?? []
 
   const before = (await exists(pdfPath)) ? (await stat(pdfPath)).mtimeMs : 0
   const steps = []
@@ -190,6 +193,7 @@ async function compileOnce(options, format) {
     // (a file switching to its unsaved copy in the overlay folder looks unchanged to it).
     const rc = latexmkRcArgs({ dir, trustProjectRc: Boolean(options.trustProjectLatexmkrc) })
     const args = [...rc, flag, '-f', '-g', ...common.filter((arg) => !arg.startsWith('-output-directory'))]
+    args.push(...engineOptions.map((option) => `-latexoption=${option}`))
     // latexmk runs this command line for pdfLaTeX, with its own options (%O) and the file (%S).
     if (format) args.push(`-pdflatex="${engineCommand}" -fmt=${format.name} %O %S`)
     if (outDir !== dir) args.push(`-outdir=${outDir}`)
@@ -203,7 +207,7 @@ async function compileOnce(options, format) {
     let bibDone = false
     for (;;) {
       if (options.signal?.aborted) break
-      const result = await run(engineCommand, [...common, ...(format ? [`-fmt=${format.name}`] : []), file], { cwd: dir, env, signal: options.signal })
+      const result = await run(engineCommand, [...common, ...engineOptions, ...(format ? [`-fmt=${format.name}`] : []), file], { cwd: dir, env, signal: options.signal })
       runs += 1
       steps.push({ tool: options.engine, code: result.code, timedOut: result.timedOut })
       if (result.timedOut) {
@@ -230,6 +234,12 @@ async function compileOnce(options, format) {
           bibTool = 'bibtex'
           bibArgs = [base]
         }
+        // A % !BIB program comment picks the tool; % !BIB options come before Workshop's own.
+        if (bibTool && options.bib?.program) {
+          bibTool = options.bib.program
+          bibArgs = bibTool === 'biber' ? [`--input-directory=${dir}`, `--output-directory=${outDir}`, base] : [base]
+        }
+        if (bibTool && options.bib?.args) bibArgs = [...options.bib.args, ...bibArgs]
         if (bibTool) {
           if (!options.tools[bibTool]) {
             steps.push({ tool: bibTool, code: -1, missing: true })
@@ -259,7 +269,7 @@ async function compileOnce(options, format) {
   for (const step of steps) {
     if (step.missing) {
       continue // reported as a requirement below
-    } else if ((step.tool === 'bibtex' || step.tool === 'biber') && step.code !== 0) {
+    } else if (/^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool) && step.code !== 0) {
       const detail = (step.output ?? '').split('\n').filter((line) => /error|ERROR|I couldn't|I found no/.test(line)).slice(0, 5).join(' ')
       issues.unshift({ severity: 'warning', file: null, line: null, message: `${step.tool} failed${detail ? `: ${detail}` : '.'}` })
     }

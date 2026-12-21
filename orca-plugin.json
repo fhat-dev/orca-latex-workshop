@@ -128,6 +128,13 @@
         "enum": ["subfile", "main", "ask"],
         "enumLabels": ["On its own", "Main document", "Ask"],
         "default": "subfile"
+      },
+      {
+        "key": "buildMagicOptions",
+        "title": "Use TeX and BIB option comments",
+        "description": "Follow % !TEX options, % !BIB program and % !BIB options comments at the top of the main document. Options that could turn on shell escape, run programs or move the output are ignored. A % !BIB comment builds without latexmk.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "commands": [

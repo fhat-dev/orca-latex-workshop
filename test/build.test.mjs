@@ -240,3 +240,69 @@ test('a subfile builds alone, through its main document, or asks', async (t) => 
   assert.equal((await discover(orphan, 'main')).root, path.join('chapters', 'orphan.tex'))
   assert.equal((await discover(main, 'main')).root, 'main.tex')
 })
+
+test('magic comments: only the leading block, safe options, jobname and bibliography tool', async () => {
+  const { parseMagic } = await import('../worker/magic.mjs')
+  const magic = parseMagic([
+    '% !TEX options = -halt-on-error -shell-escape -jobname thesis --output-directory /tmp stray -output-driver="sh -c x" --lua=a.lua',
+    '% !BIB program = Bibtex8',
+    '% !BIB options = -c utf8.csf --output-file=/x --tool',
+    '\\documentclass{article}',
+    '% !TEX options = -etex'
+  ].join('\n'))
+  assert.deepEqual(magic.texOptions, ['-halt-on-error'])
+  assert.equal(magic.jobname, 'thesis')
+  assert.equal(magic.bibProgram, 'bibtex8')
+  assert.deepEqual(magic.bibOptions, ['-c', 'utf8.csf'])
+  assert.equal(magic.warnings.length, 7)
+  assert.match(magic.warnings[0], /-shell-escape .*keeps shell escape off/)
+  assert.ok(magic.warnings.some((warning) => /-output-driver=sh -c x .*does not pass it/.test(warning)))
+  assert.deepEqual(parseMagic('\\documentclass{article}\n% !TEX options = -etex\n').texOptions, [])
+  assert.equal(parseMagic('% !TEX options = -jobname=../x\n').jobname, null)
+  assert.match(parseMagic('% !BIB program = sh\n').warnings[0], /Ignored % !BIB program = sh/)
+})
+
+test('magic comments reach the engine, latexmk and the bibliography tool when enabled', { skip: process.platform === 'win32' }, async (t) => {
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-magic-')
+  const calls = path.join(directory, 'calls')
+  const record = (name) => `echo "${name} $*" >> '${calls}'`
+  const writePdf = `for a in "$@"; do case $a in -output-directory=*|-outdir=*) out="\${a#*=}";; -jobname=*) job="\${a#*=}";; esac; done
+printf '\\\\bibdata{refs}' > "$out/\${job:-main}.aux"
+printf '%%PDF-1.4' > "$out/\${job:-main}.pdf"`
+  const bin = await fakeBin(directory, {
+    pdflatex: `${record('pdflatex')}\n${writePdf}`,
+    latexmk: `${record('latexmk')}\n${writePdf}`,
+    bibtex: record('bibtex'),
+    bibtex8: record('bibtex8')
+  })
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  const build = async (text, settings) => {
+    await writeFile(path.join(source, 'main.tex'), text)
+    await rm(calls, { force: true })
+    const result = await buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined,
+      { engine: 'pdflatex', texBinDir: bin, ...settings })
+    return { result, calls: (await readFile(calls, 'utf8')).trim().split('\n') }
+  }
+  const text = '% !TEX options = -halt-on-error -jobname=thesis -shell-escape\n\\documentclass{article}\n'
+
+  // Off by default: today's behaviour.
+  const plain = await build(text, { useLatexmk: true })
+  assert.ok(plain.result.revision, plain.result.error)
+  assert.doesNotMatch(plain.calls[0], /halt-on-error|thesis/)
+
+  const latexmk = await build(text, { useLatexmk: true, buildMagicOptions: true })
+  assert.ok(latexmk.result.revision, latexmk.result.error)
+  assert.match(latexmk.calls[0], /^latexmk .*-no-shell-escape .*-jobname=thesis .*-latexoption=-halt-on-error/)
+  assert.doesNotMatch(latexmk.calls[0], / -shell-escape/)
+  assert.equal(path.basename(latexmk.result.revision.pdf), 'thesis.pdf')
+  assert.equal(path.basename(latexmk.result.revision.synctex), 'thesis.synctex.gz')
+  assert.match(latexmk.result.issues[0].message, /Ignored -shell-escape/)
+
+  const direct = await build('% !BIB program = bibtex8\n% !BIB options = -W\n' + text, { useLatexmk: true, buildMagicOptions: true })
+  assert.ok(direct.result.revision, direct.result.error)
+  assert.match(direct.calls[0], /^pdflatex .*-jobname=thesis -halt-on-error main\.tex$/)
+  assert.equal(direct.calls[1], 'bibtex8 -W thesis')
+  assert.ok(direct.calls.length > 2)
+})
