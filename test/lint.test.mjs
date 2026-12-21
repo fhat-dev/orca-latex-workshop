@@ -25,6 +25,13 @@ async function fakeTool(directory, name, script) {
   return bin
 }
 
+/** Runs lint once for a fake session and returns what it published. */
+async function lintOnce(session, revision = null) {
+  const target = { buildNumber: 1, ...session }
+  await startLint(target).publish(revision)
+  return target.lint
+}
+
 const record = (...fields) => fields.join('\x1f') + '\n'
 
 test('chktex options keep only safe flags', () => {
@@ -80,8 +87,7 @@ test('lint results sort by severity and location and are capped', () => {
 })
 
 test('lint is off by default and does not run any tool', async () => {
-  const lint = startLint({ settings: {}, workspace: { path: '/nowhere' }, root: 'main.tex' })
-  assert.equal(await lint.finish(null), null)
+  assert.equal(await lintOnce({ settings: {}, workspace: { path: '/nowhere' }, root: 'main.tex', lint: 'old' }), null)
 })
 
 test('runChktex runs the tool found in the extra bin folder', { skip: isWindows }, async (t) => {
@@ -105,7 +111,7 @@ process.exit(2)`)
     settings: { lintChktex: true, lintChktexArgs: '-n22', texBinDir: bin },
     workspace: { path: directory }, root: 'doc/main.tex'
   }
-  const lint = await startLint(session).finish(null)
+  const lint = await lintOnce(session)
   assert.equal(lint.issues.length, 1)
 })
 
@@ -160,13 +166,20 @@ test('a preview build carries lint results in its build state', { timeout: 60_00
   await session.open({ build: false })
   session.pending = { automatic: false, due: 0 }
   await session.build()
+  // The build is finished and reported before lint is.
+  assert.equal(session.building, false)
+  assert.equal(session.buildState().status, 'ready')
+  assert.equal(session.buildState().buildNumber, 1)
+  assert.equal(session.buildState().lint?.buildNumber, 1)
+  await session.lintDone
   const state = session.buildState()
-  assert.equal(state.status, 'ready')
+  assert.equal(state.lint.running, false)
   assert.ok(state.lint.issues.some((issue) => issue.source === 'chktex' && issue.file === 'main.tex' && issue.line === 3))
 
   session.updateSettings({ useLatexmk: false })
   session.pending = { automatic: false, due: 0 }
   await session.build()
+  await session.lintDone
   assert.equal(session.buildState().lint, null)
 })
 
@@ -210,7 +223,7 @@ test('project index stub follows inputs, strips comments and verbatim, reads bib
   assert.deepEqual(issues.map(({ file, line }) => `${file}:${line}`), ['paper/main.tex:3', 'paper/chapters/one.tex:2'])
   assert.match(issues[0].message, /Label "sec:a" is defined 2 times; also at paper\/chapters\/one\.tex:2\./)
 
-  const lint = await startLint({ settings: { lintDuplicateLabels: true }, workspace: { path: directory }, root: 'paper/main.tex' }).finish(null)
+  const lint = await lintOnce({ settings: { lintDuplicateLabels: true }, workspace: { path: directory }, root: 'paper/main.tex' })
   assert.equal(lint.issues.length, 2)
 })
 
@@ -253,6 +266,7 @@ test('checkcites runs after a successful build and finds unused and undefined ke
   await session.open({ build: false })
   session.pending = { automatic: false, due: 0 }
   await session.build()
+  await session.lintDone
   const { lint } = session.buildState()
   assert.deepEqual(lint.notes, [])
   assert.deepEqual(lint.issues.map(({ file, line, message }) => `${file}:${line} ${message}`), [
@@ -285,7 +299,9 @@ test('lint fixes go to the diagnosis tab with the warnings and ask for edits', a
   }
   await assert.rejects(fixLint(session, { buildNumber: 1, agent: 'claude' }, agents), /no lint warnings/)
   const warning = { source: 'chktex', severity: 'warning', file: 'main.tex', line: 3, column: 5, code: 18, message: 'Quote' }
-  session.lint = { issues: [warning], notes: ['n'] }
+  session.lint = { buildNumber: 1, running: true, issues: [], notes: [] }
+  await assert.rejects(fixLint(session, { buildNumber: 1, agent: 'claude' }, agents), /Wait for lint/)
+  session.lint = { buildNumber: 1, running: false, issues: [warning], notes: ['n'] }
   // Build diagnosis still needs build issues; lint alone does not enable it.
   await assert.rejects(diagnoseBuild(session, { buildNumber: 1, agent: 'claude' }, agents), /no build errors/)
   assert.equal((await fixLint(session, { buildNumber: 1 }, agents)).outcome, 'pick')
@@ -308,6 +324,9 @@ test('lint fixes go to the diagnosis tab with the warnings and ask for edits', a
   assert.deepEqual(evidence.find((item) => item.diagnostics)?.lint, [warning])
 
   session.buildNumber = 2
+  // Lint of an earlier build is not offered for a newer one.
+  await assert.rejects(fixLint(session, { buildNumber: 2 }, agents), /no lint warnings/)
+  session.lint = { ...session.lint, buildNumber: 2 }
   assert.equal((await fixLint(session, { buildNumber: 2 }, agents)).outcome, 'sent')
   assert.match(sends[1], /^Next, fix the lint warnings/)
 
@@ -330,7 +349,7 @@ test('lacheck report becomes lint issues', async (t) => {
   if (!tool.path) return t.skip('lacheck is not installed')
   const directory = await tempDir(t)
   await writeFile(path.join(directory, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\end{document}\n')
-  const lint = await startLint({ settings: { lintLacheck: true }, workspace: { path: directory }, root: 'main.tex' }).finish(null)
+  const lint = await lintOnce({ settings: { lintLacheck: true }, workspace: { path: directory }, root: 'main.tex' })
   assert.ok(lint.issues.some((issue) => issue.source === 'lacheck' && issue.file === 'main.tex' && issue.line === 3), JSON.stringify(lint))
 })
 
@@ -340,4 +359,33 @@ test('a tool installed after a failed search is found without a reload', { skip:
   assert.equal((await findTool('orca-lint-late-tool', bin)).path, null)
   await fakeTool(directory, 'orca-lint-late-tool', 'process.exit(0)')
   assert.equal((await findTool('orca-lint-late-tool', bin)).path, path.join(bin, 'orca-lint-late-tool'))
+})
+
+test('a slow linter does not hold the build, and a newer build drops its result', { skip: isWindows }, async (t) => {
+  const directory = await tempDir(t)
+  await writeFile(path.join(directory, 'main.tex'), 'x\n')
+  const bin = await fakeTool(directory, 'chktex', `
+setTimeout(() => {
+  process.stdout.write(['main.tex', '1', '1', '1', 'Warning', '1', 'Slow'].join('\\x1f') + '\\n')
+  process.exit(2)
+}, 400)`)
+  const controller = new AbortController()
+  const session = {
+    settings: { lintChktex: true, texBinDir: bin }, workspace: { path: directory }, root: 'main.tex',
+    signal: controller.signal, buildNumber: 0
+  }
+  const first = startLint(session)
+  session.buildNumber = 1
+  const firstDone = first.publish(null)
+  assert.deepEqual(session.lint, { buildNumber: 1, running: true, issues: [], notes: [] })
+  // The next build starts: the first run stops and its result is dropped.
+  const second = startLint(session)
+  await firstDone
+  assert.equal(session.lint.buildNumber, 1)
+  assert.equal(session.lint.running, true)
+  session.buildNumber = 2
+  await second.publish(null)
+  assert.equal(session.lint.buildNumber, 2)
+  assert.equal(session.lint.running, false)
+  assert.equal(session.lint.issues[0].message, 'Slow')
 })

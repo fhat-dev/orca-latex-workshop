@@ -218,10 +218,11 @@ export class Session {
       this.logTail = ''
       this.status = 'failed'
     } finally {
-      this.lint = await lint.finish(built).catch(() => null)
       this.building = false
       this.completedStatus = this.status
       this.buildNumber += 1
+      // Lint finishes in the background and never delays the build state.
+      this.lintDone = lint.publish(built)
       if (this.pending?.automatic === false) this.status = 'building'
       this.armBuild()
     }

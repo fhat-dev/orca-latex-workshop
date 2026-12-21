@@ -42,22 +42,29 @@ function row({ source, severity, file, line, column, code, message }, open) {
 }
 
 /**
- * Shows `lint` ({ issues, notes } or null) in the `#lint` section of the build log. `fix` hands
+ * Shows `lint` ({ buildNumber, running, issues, notes } or null) in the `#lint` section of the build log. `fix` hands
  * the warnings to an agent through the diagnosis picker.
  */
+let shown
+
 export function renderLint(lint, { open, fix }) {
   const section = document.getElementById('lint')
   if (!section) return
+  // Called on every build-state poll; redraw only when the result changes.
+  const key = lint ? `${lint.buildNumber}:${lint.running ? 'running' : 'done'}` : 'off'
+  if (key === shown) return
+  shown = key
   section.hidden = !lint
   if (!lint) return
-  const summary = lintSummary(lint)
+  const summary = lint.running ? 'checking…' : lintSummary(lint)
   section.querySelector('.lint-title').textContent = summary ? 'Lint · ' + summary : 'Lint'
   const fixButton = document.getElementById('lint-fix')
-  fixButton.hidden = !lint.issues.length
+  fixButton.hidden = lint.running || !lint.issues.length
   fixButton.onclick = fix
   const notes = section.querySelector('.lint-notes')
   const messages = [...lint.notes]
-  if (!lint.issues.length && !messages.length) messages.push('No lint warnings.')
+  if (lint.running) messages.push('Checking the saved files…')
+  else if (!lint.issues.length && !messages.length) messages.push('No lint warnings.')
   notes.replaceChildren(...messages.map((text) => {
     const note = document.createElement('p')
     note.textContent = text

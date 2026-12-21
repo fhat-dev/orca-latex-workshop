@@ -119,7 +119,6 @@ function renderLog(state) {
   $('log-summary').textContent = 'No diagnostics for this build.'
   $('raw-log').hidden = !state.logTail
   $('output').textContent = state.logTail || ''
-  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix') })
   if (failed) toggleLog(true)
 }
 
@@ -144,6 +143,8 @@ function renderBuild(state) {
     buildNumber = state.buildNumber
     renderLog(state)
   }
+  // Lint can finish after its build: render it whenever it changes.
+  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix') })
   updateDiagnosisButton()
 }
 

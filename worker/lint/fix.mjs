@@ -6,7 +6,8 @@ import { orcaAgents } from '../orca-agent.mjs'
 export const lintFixTask = {
   name: 'lint',
   check(state) {
-    if (!state.lint?.issues?.length) throw new Error('There are no lint warnings to fix.')
+    if (state.lint?.running) throw new Error('Wait for lint to finish, then try again.')
+    if (state.lint?.buildNumber !== state.buildNumber || !state.lint.issues?.length) throw new Error('There are no lint warnings to fix.')
   },
   payload(state, session) {
     return { root: session.root, lint: state.lint.issues, notes: state.lint.notes ?? [] }

@@ -49,19 +49,38 @@ export function combineLint(parts) {
   return { issues, notes }
 }
 
+// The lint run of each session's latest build; a new build stops the previous run.
+const runs = new WeakMap()
+
 /**
- * Starts the source linters for one build of `session`. `finish(revision)` adds the linters
- * that need the build's output and resolves with { issues, notes }, or null when lint is off.
+ * Starts the source linters for one build of `session`, when any linter is on. Once the build
+ * has finished, `publish(revision)` sets `session.lint` to { buildNumber, running: true } at
+ * once, adds the linters that need the build's output, and resolves after setting
+ * { buildNumber, running: false, issues, notes }. A result whose build is no longer the latest
+ * is dropped. With every linter off, `session.lint` is null.
  */
 export function startLint(session) {
+  runs.get(session)?.abort()
+  runs.delete(session)
   const settings = session.settings ?? {}
   const enabled = enabledLinters(settings)
-  if (!Object.values(enabled).some(Boolean)) return { finish: async () => null }
+  if (!Object.values(enabled).some(Boolean)) {
+    return {
+      publish() {
+        session.lint = null
+        return Promise.resolve()
+      }
+    }
+  }
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  session.signal?.addEventListener('abort', stop, { once: true })
+  runs.set(session, controller)
   const context = {
     workspace: session.workspace.path,
     rootFile: session.root,
     extraDir: extraBinDir(settings),
-    signal: session.signal
+    signal: controller.signal
   }
   let index
   const projectIndex = () => (index ??= indexProject({ root: context.workspace, rootFile: context.rootFile, signal: context.signal }))
@@ -70,15 +89,28 @@ export function startLint(session) {
     enabled.labels && safely('The label check', async () => duplicateLabels(await projectIndex())),
     enabled.lacheck && safely('LaCheck', () => runLacheck(context))
   ])
+  async function finish(revision) {
+    const parts = await sources
+    if (enabled.checkcites && revision) {
+      parts.push(await safely('checkcites', async () => runCheckcites({ ...context, revision, index: await projectIndex() })))
+    } else if (enabled.checkcites) {
+      parts.push({ issues: [], notes: ['Citations are checked after a successful build.'] })
+    }
+    return combineLint(parts)
+  }
   return {
-    async finish(revision) {
-      const parts = await sources
-      if (enabled.checkcites && revision) {
-        parts.push(await safely('checkcites', async () => runCheckcites({ ...context, revision, index: await projectIndex() })))
-      } else if (enabled.checkcites) {
-        parts.push({ issues: [], notes: ['Citations are checked after a successful build.'] })
-      }
-      return combineLint(parts)
+    publish(revision) {
+      const buildNumber = session.buildNumber
+      const current = () => !controller.signal.aborted && session.buildNumber === buildNumber
+      session.lint = { buildNumber, running: true, issues: [], notes: [] }
+      return finish(revision).catch((error) => ({ issues: [], notes: [`Lint could not run: ${error.message}`] }))
+        .then((result) => {
+          if (current()) session.lint = { buildNumber, running: false, ...result }
+        })
+        .finally(() => {
+          session.signal?.removeEventListener('abort', stop)
+          if (runs.get(session) === controller) runs.delete(session)
+        })
     }
   }
 }
