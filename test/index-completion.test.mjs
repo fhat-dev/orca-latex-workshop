@@ -267,6 +267,15 @@ test('complete.index serves a cached, trimmed index for a review session', async
   assert.deepEqual(payload.settings.citationFields, ['author', 'note'])
   assert.deepEqual(payload.paths, ['paper/fig.png', 'paper/main.tex', 'paper/refs.bib'])
   assert.equal(await handler({ key: 'k1' }), payload)
+  // After the short freshness window the index is reused while the indexed files are unchanged,
+  // and rebuilt when one of them changes.
+  const realNow = Date.now
+  t.after(() => { Date.now = realNow })
+  Date.now = () => realNow() + 5000
+  assert.equal(await handler({ key: 'k1' }), payload)
+  await writeFile(path.join(root, 'paper/main.tex'), '\\documentclass{article}\n\\label{two}\n')
+  Date.now = () => realNow() + 10_000
+  assert.deepEqual((await handler({ key: 'k1' })).labels.map(({ name }) => name), ['two'])
   assert.equal(await handler({ key: 'missing' }), null)
   assert.deepEqual(await completionWorker(new Map(), { completeEnabled: false })({ key: 'k1' }), { enabled: false })
 })

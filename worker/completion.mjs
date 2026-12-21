@@ -1,11 +1,15 @@
 // Serves the project index to the LaTeX Review editor's completion (`complete.index`).
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { indexProject } from './project-index.mjs'
 import { detectTools } from './tools.mjs'
 
 const FRESH_MS = 2000
+// While the indexed files are unchanged the index is reused; a full rescan (which also notices
+// new files and inputs that appeared) happens at most this often.
+const REBUILD_MS = 30_000
+const TOOLS_MS = 5 * 60_000
 const FORGET_MS = 60_000
 const SKIP_DIRS = new Set(['node_modules', 'build', 'dist', 'out', 'target', 'vendor', '__pycache__'])
 const PATH_EXTENSIONS = new Set(['.tex', '.bib', '.pdf', '.png', '.jpg', '.jpeg', '.eps', '.svg'])
@@ -80,9 +84,11 @@ export function registerCompletion(orca, { session, settings }) {
   function kpsewhich(current) {
     const folder = String(current.texBinDir ?? '').trim()
     const extraDir = folder.startsWith('~/') ? path.resolve(os.homedir(), folder.slice(2)) : folder
-    if (toolchain?.extraDir !== extraDir) {
+    // Detection is redone now and then, so a TeX installed later is found without a reload.
+    if (toolchain?.extraDir !== extraDir || Date.now() - toolchain.time > TOOLS_MS) {
       toolchain = {
         extraDir,
+        time: Date.now(),
         result: path.isAbsolute(extraDir) || !extraDir
           ? detectTools(extraDir).then(({ tools }) => tools.kpsewhich, () => null)
           : Promise.resolve(null)
@@ -102,7 +108,14 @@ export function registerCompletion(orca, { session, settings }) {
       }),
       listProjectPaths(workspace)
     ])
-    return completionPayload(index, paths, current, entry.root)
+    const files = index.files.filter(({ path: file }) => !path.isAbsolute(file)).map(({ path: file }) => path.join(workspace, file))
+    return { payload: completionPayload(index, paths, current, entry.root), files, signature: await signature(files) }
+  }
+
+  /** Size and modification time of each indexed file, to tell whether the index is still current. */
+  async function signature(files) {
+    const parts = await Promise.all(files.map((file) => stat(file).then((info) => `${info.size}:${info.mtimeMs}`, () => '-')))
+    return parts.join('|')
   }
 
   orca.panels.handle('complete.index', async ({ key } = {}) => {
@@ -117,12 +130,21 @@ export function registerCompletion(orca, { session, settings }) {
     const settingsKey = JSON.stringify([current.completeCitationFields, current.completeAtShortcuts,
       current.completeAtShortcutsCustom, current.indexBibMaxSizeKb, current.texBinDir, entry.latest?.id])
     const cached = cache.get(key)
-    if (cached && now - cached.time < FRESH_MS && cached.settingsKey === settingsKey) return cached.promise
+    if (cached && cached.settingsKey === settingsKey) {
+      if (now - cached.time < FRESH_MS) return (await cached.promise).payload
+      if (now - cached.builtAt < REBUILD_MS) {
+        const result = await cached.promise.catch(() => null)
+        if (result && cache.get(key) === cached && await signature(result.files) === result.signature) {
+          cached.time = Date.now()
+          return result.payload
+        }
+      }
+    }
     const promise = build(entry, current)
-    cache.set(key, { time: now, settingsKey, promise })
+    cache.set(key, { time: now, builtAt: now, settingsKey, promise })
     promise.catch(() => {
       if (cache.get(key)?.promise === promise) cache.delete(key)
     })
-    return promise
+    return (await promise).payload
   })
 }
