@@ -153,7 +153,7 @@ export default function Panel() {
         ))}
       </Toolbar>
       {message ? <Callout tone="danger">{message}</Callout> : null}
-      {build?.status === 'failed' && build.error && !build.errors
+      {build?.status === 'failed' && !build.stopped && build.error && !build.errors
         ? <Callout tone="danger" title="Build failed">{build.error}</Callout> : null}
       <Card title="Word count">
         <WordCount count={wordCount} />

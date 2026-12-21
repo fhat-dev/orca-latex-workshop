@@ -31,6 +31,8 @@ export function panelState(document, lastCount) {
       buildNumber: state.buildNumber,
       durationMs: state.durationMs,
       error: state.error,
+      // Section 1's Stop build ends a build as failed with stopped: true.
+      stopped: state.stopped === true,
       errors: counts.error,
       warnings: counts.warning,
       badboxes: counts.badbox

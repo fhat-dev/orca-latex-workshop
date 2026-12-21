@@ -7,7 +7,7 @@ const plural = (count, word) => `${number(count)} ${word}${count === 1 ? '' : 's
 export function buildBadge(build) {
   if (!build) return { label: 'No build', tone: 'neutral' }
   if (build.status === 'building') return { label: 'Compiling', tone: 'accent' }
-  if (build.status === 'failed') return { label: 'Build failed', tone: 'danger' }
+  if (build.status === 'failed') return build.stopped ? { label: 'Build stopped', tone: 'neutral' } : { label: 'Build failed', tone: 'danger' }
   if (build.status === 'ready') {
     return build.errors || build.warnings
       ? { label: 'Compiled with warnings', tone: 'warning' }
