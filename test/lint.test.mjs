@@ -193,7 +193,7 @@ test('project index stub follows inputs, strips comments and verbatim, reads bib
     '\\documentclass{article}',
     '\\begin{document}',
     '\\section{A}\\label{sec:a} % \\label{commented}',
-    '\\input{chapters/one}',
+    '\\input{chapters/one}{\\large Title}',
     '\\include{chapters/two.tex}',
     '\\input{main} % a cycle',
     '\\begin{verbatim}',

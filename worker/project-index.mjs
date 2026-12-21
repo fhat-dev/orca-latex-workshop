@@ -66,7 +66,9 @@ export async function indexProject({ root, rootFile, signal }) {
       result.labels.push({ name: match[1].trim(), file: name, line, context: sourceLines[line - 1].trim().slice(0, 120) })
     }
     for (const match of text.matchAll(INPUTS)) {
-      const [, command, first, second] = match
+      const [, command, first, rawSecond] = match
+      // Only the import family takes a second argument: after \input{x}, a {…} is text.
+      const second = /import|from$/.test(command) ? rawSecond : undefined
       const target = second === undefined ? first : second
       if (!target?.trim()) continue
       // \import and \subimport take a folder and a file; \subimport's folder is relative to this file.
