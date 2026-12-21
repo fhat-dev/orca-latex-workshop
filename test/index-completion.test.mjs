@@ -8,7 +8,7 @@ import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'
 import { registerCompletion } from '../worker/completion.mjs'
-import { complete, describeNumber } from '../editor/features/completion-sources.js'
+import { complete, describeNumber, fold, shortAuthors } from '../editor/features/completion-sources.js'
 import { latexCompletion } from '../editor/features/completion.js'
 import { EditorState, StreamLanguage, stex } from '../editor/vendor/codemirror.mjs'
 
@@ -287,4 +287,34 @@ test('the editor extension answers through CodeMirror language data', async () =
   } finally {
     console.warn = warn
   }
+})
+
+const bibliography = {
+  settings: { citationFields: ['author', 'year', 'title'] },
+  bib: [
+    { key: 'lamport94', type: 'book', fields: { author: 'Lamport, Leslie', title: 'LaTeX: A Document Preparation System', year: '1994' } },
+    { key: 'knuth84', type: 'book', fields: { author: 'Donald E. Knuth', title: 'The TeXbook', year: '1984', publisher: 'AW' } },
+    { key: 'erdos', type: 'article', fields: { author: "Paul Erd{\\H{o}}s and A. R\\'enyi and X. Y", title: 'On random graphs', date: '1959-01' } }
+  ]
+}
+
+test('citation completion searches keys and configured fields', () => {
+  const labels = (text) => complete(text, '}', bibliography)?.options.map(({ label }) => label)
+  assert.deepEqual(labels('\\cite{'), ['lamport94', 'knuth84', 'erdos'])
+  assert.deepEqual(labels('\\citep[see][p.~3]{knuth84, '), ['lamport94', 'erdos'])
+  assert.deepEqual(labels('\\parencite{texbook'), ['knuth84'])
+  assert.deepEqual(labels('\\textcite{1959 erdos'), ['erdos'])
+  assert.deepEqual(labels('\\Autocite{renyi'), ['erdos'])
+  // Key prefixes rank first; the others match "l" in an author name.
+  assert.deepEqual(labels('\\nocite{l'), ['lamport94', 'knuth84', 'erdos'])
+  assert.deepEqual(labels('\\cite{AW'), [])
+  const result = complete('\\citet{kn', '', bibliography)
+  assert.equal(result.filter, false)
+  assert.equal(result.from, '\\citet{'.length)
+  assert.deepEqual(result.options[0], {
+    label: 'knuth84', type: 'text', detail: 'Knuth 1984', info: '@book\nauthor: Donald E. Knuth\nyear: 1984\ntitle: The TeXbook'
+  })
+  assert.equal(complete('\\cite{er', '', bibliography).options[0].detail, 'Erdos et al. 1959')
+  assert.equal(shortAuthors('A. One and B. Two'), 'One and Two')
+  assert.equal(fold('Erd{\\H{o}}s Ré'), 'erdos re')
 })

@@ -90,6 +90,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - The LaTeX Review editor suggests completions as you type. Press Enter or Tab to accept one, or Escape to close the list. Turn **Complete LaTeX in the editor** off to type without suggestions.
 - Suggestions come from the saved files of the document being built: Workshop follows `\input`, `\include`, `\subfile` and `\import` from the main document and skips comments and verbatim text. Save a file to include its changes.
 - `\ref{`, `\eqref{`, `\cref{`, `\autoref{`, `\pageref{` and the other reference commands list the project's labels. After a successful build, each shows its number and page, such as `(2.1)` or `Figure 3`. Labels added to the open file appear before you save, marked **unsaved**.
+- `\cite{`, `\citep{`, `\parencite{`, `\textcite{` and the other citation commands list the entries of the document's `.bib` files, found as TeX finds them. Type any words from the key or from the fields in **Citation fields to search**, in any order: `knuth 1984` finds `knuth84`. After a comma, the next key is completed.
 
 </details>
 
