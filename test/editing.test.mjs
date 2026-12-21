@@ -195,3 +195,33 @@ test('the equation environment setting accepts only its choices', () => {
   assert.equal(editSettings({ editEquationEnvironment: 'equation' }).editEquationEnvironment, 'equation')
   assert.equal(editSettings({ editEquationEnvironment: 'align' }).editEquationEnvironment, 'equation*')
 })
+
+test('select environment grows from content to the whole environment to its parent', () => {
+  const doc = '\\begin{a}\n\\begin{b}x|y\\end{b}\n\\end{a}'
+  let state = stateOf(doc)
+  const step = () => {
+    assert.ok(commands.selectEnvironment({ state, dispatch: (tr) => { state = tr.state } }))
+    return state.sliceDoc(state.selection.main.from, state.selection.main.to)
+  }
+  assert.equal(step(), 'xy')
+  assert.equal(step(), '\\begin{b}xy\\end{b}')
+  assert.equal(step(), '\n\\begin{b}xy\\end{b}\n')
+  assert.equal(step(), '\\begin{a}\n\\begin{b}xy\\end{b}\n\\end{a}')
+  assert.equal(commands.selectEnvironment({ state, dispatch: () => {} }), false)
+  assert.equal(run(commands.selectEnvironment, '$$ a| $$'), null)
+  assert.equal(run(commands.selectEnvironment, '\\[a|\\]'), '\\[«a»\\]')
+})
+
+test('select section takes the heading and its body, then the parent section', () => {
+  const doc = '\\section{A}\na\n\\subsection{B}\nb|\n\\subsection{C}\nc\n\\section{D}\nd\n\\end{document}\n'
+  let state = stateOf(doc)
+  const step = () => {
+    assert.ok(commands.selectSection({ state, dispatch: (tr) => { state = tr.state } }))
+    return state.sliceDoc(state.selection.main.from, state.selection.main.to)
+  }
+  assert.equal(step(), '\\subsection{B}\nb\n')
+  assert.equal(step(), '\\section{A}\na\n\\subsection{B}\nb\n\\subsection{C}\nc\n')
+  assert.equal(commands.selectSection({ state, dispatch: () => {} }), false)
+  assert.equal(run(commands.selectSection, doc.replace('b|', 'b').replace('d\n', 'd|\n')), doc.replace('b|', 'b').replace('\\section{D}\nd\n', '«\\section{D}\nd\n»'))
+  assert.equal(run(commands.selectSection, 'no| sections'), null)
+})

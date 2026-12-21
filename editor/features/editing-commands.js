@@ -5,7 +5,7 @@
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
 import { EditorSelection, indentUnit } from '../vendor/codemirror.mjs'
-import { enclosingPairs, mathModeAt, pairEnvironments } from './latex-structure.js'
+import { documentEnd, enclosingPairs, mathModeAt, pairEnvironments, sectionHeadings } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
 
@@ -334,4 +334,59 @@ export function toggleEquation(environment = 'equation*') {
     }))
     return true
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Selection
+
+const covers = (outer, inner) => outer.from <= inner.from && inner.to <= outer.to
+const same = (a, b) => a.from === b.from && a.to === b.to
+
+/**
+ * Select the content of the environment (or `\[…\]`) around each selection; when that is already
+ * selected, the whole environment; then the enclosing one, and so on.
+ */
+export function selectEnvironment({ state, dispatch }) {
+  const pairs = pairEnvironments(state.doc.toString()).filter(({ close }) => close)
+  let changed = false
+  const ranges = state.selection.ranges.map((range) => {
+    const outward = enclosingPairs(pairs, range.from).reverse()
+    for (const pair of outward) {
+      for (const target of [{ from: pair.open.to, to: pair.close.from }, { from: pair.open.from, to: pair.close.to }]) {
+        if (covers(target, range) && !same(target, range)) {
+          changed = true
+          return EditorSelection.range(target.from, target.to)
+        }
+      }
+    }
+    return range
+  })
+  if (!changed) return false
+  dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true, userEvent: 'select' }))
+  return true
+}
+
+/** Each section as `{ level, from, to }`: from its heading line to the next heading of the same or a higher level, or `\end{document}`. */
+export function sectionRanges(state) {
+  const text = state.doc.toString()
+  const headings = sectionHeadings(text)
+  const stop = documentEnd(text)
+  return headings.map((heading, index) => {
+    const from = state.doc.lineAt(heading.from).from
+    const next = headings.slice(index + 1).find(({ level }) => level <= heading.level)
+    let to = next ? state.doc.lineAt(next.from).from : text.length
+    if (stop !== null && stop > heading.from && stop < to) to = state.doc.lineAt(stop).from
+    return { level: heading.level, from, to }
+  })
+}
+
+/** Select the section around the cursor; when it is already selected, the enclosing section. */
+export function selectSection({ state, dispatch }) {
+  const range = state.selection.main
+  const section = sectionRanges(state)
+    .filter((candidate) => covers(candidate, range) && !same(candidate, range))
+    .sort((a, b) => b.from - a.from || a.to - b.to)[0]
+  if (!section) return false
+  dispatch(state.update({ selection: EditorSelection.single(section.from, section.to), scrollIntoView: true, userEvent: 'select' }))
+  return true
 }
