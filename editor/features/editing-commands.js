@@ -4,7 +4,7 @@
 // LaTeX Workshop extension (MIT, James-Yu/LaTeX-Workshop: src/core/commands.ts,
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
-import { EditorSelection } from '../vendor/codemirror.mjs'
+import { EditorSelection, indentUnit } from '../vendor/codemirror.mjs'
 import { enclosingPairs, pairEnvironments } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
@@ -140,5 +140,66 @@ export function jumpToPair({ state, dispatch }) {
   })
   if (!moved) return false
   dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true, userEvent: 'select' }))
+  return true
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wrapping
+
+/** Replace each selection with `\\{selection}` and put the cursor after the backslash. */
+export function wrapInCommand({ state, dispatch }) {
+  if (state.readOnly) return false
+  dispatch(state.update(state.changeByRange((range) => ({
+    changes: [{ from: range.from, insert: '\\{' }, { from: range.to, insert: '}' }],
+    range: EditorSelection.cursor(range.from + 1)
+  })), { scrollIntoView: true, userEvent: 'input' }))
+  return true
+}
+
+/** The whole lines each selection touches, merged where they overlap: `[{ from, to }]` line numbers. */
+function selectedLineBlocks(state) {
+  const blocks = []
+  for (const range of [...state.selection.ranges].sort((a, b) => a.from - b.from)) {
+    const first = state.doc.lineAt(range.from).number
+    let last = state.doc.lineAt(range.to).number
+    // A selection ending at the start of a line does not include that line.
+    if (last > first && state.doc.line(last).from === range.to) last -= 1
+    const previous = blocks.at(-1)
+    if (previous && first <= previous.to) previous.to = Math.max(previous.to, last)
+    else blocks.push({ from: first, to: last })
+  }
+  return blocks
+}
+
+/**
+ * Wrap the lines of each selection in `\begin{}…\end{}`, indenting them by one indent unit, and
+ * leave a cursor in both empty names so typing fills them in together. On a blank line with no
+ * selection, insert an empty environment.
+ */
+export function wrapInEnvironment({ state, dispatch }) {
+  if (state.readOnly) return false
+  const unit = state.facet(indentUnit)
+  const changes = []
+  const cursors = []
+  let delta = 0
+  for (const block of selectedLineBlocks(state)) {
+    const first = state.doc.line(block.from)
+    const last = state.doc.line(block.to)
+    const lines = state.sliceDoc(first.from, last.to).split(state.lineBreak)
+    const indent = leadingSpace(lines[0])
+    const body = lines.length === 1 && !lines[0].trim()
+      ? [indent + unit]
+      : lines.map((line) => line.trim() ? unit + line : line)
+    const head = indent + '\\begin{'
+    const text = head + '}\n' + body.join('\n') + '\n' + indent + '\\end{}'
+    const from = first.from + delta
+    cursors.push(EditorSelection.cursor(from + head.length), EditorSelection.cursor(from + text.length - 1))
+    const insert = textOf(state, text)
+    changes.push({ from: first.from, to: last.to, insert })
+    delta += insert.length - (last.to - first.from)
+  }
+  dispatch(state.update({
+    changes, selection: EditorSelection.create(cursors, 0), scrollIntoView: true, userEvent: 'input'
+  }))
   return true
 }

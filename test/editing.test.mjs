@@ -140,3 +140,20 @@ test('jump moves between matching \\begin and \\end', () => {
   assert.equal(run(commands.jumpToPair, 'a \\[ x \\]|'), 'a |\\[ x \\]')
   assert.equal(run(commands.jumpToPair, 'plain| text'), null)
 })
+
+test('wrap in a command puts the cursor where the name goes', () => {
+  assert.equal(run(commands.wrapInCommand, 'Some «words» here'), 'Some \\|{words} here')
+  assert.equal(run(commands.wrapInCommand, 'a|b'), 'a\\|{}b')
+})
+
+test('wrap in an environment indents whole lines and leaves a cursor on both names', () => {
+  assert.equal(run(commands.wrapInEnvironment, '  One «line\n  two»\nrest'),
+    '  \\begin{|}\n    One line\n    two\n  \\end{|}\nrest')
+  assert.equal(run(commands.wrapInEnvironment, '«a\n\nb\n»c'), '\\begin{|}\n  a\n\n  b\n\\end{|}\nc')
+  assert.equal(run(commands.wrapInEnvironment, 'x\n  |\ny'), 'x\n  \\begin{|}\n    \n  \\end{|}\ny')
+  assert.equal(run(commands.wrapInEnvironment, 'A|\nB|'), '\\begin{|}\n  A\n\\end{|}\n\\begin{|}\n  B\n\\end{|}')
+  let state = stateOf('«a\nb»', { lineBreak: '\r\n' })
+  commands.wrapInEnvironment({ state, dispatch: (tr) => { state = tr.state } })
+  assert.equal(state.sliceDoc(), '\\begin{}\r\n  a\r\n  b\r\n\\end{}')
+  assert.deepEqual(state.selection.ranges.map(({ head }) => state.sliceDoc(head - 1, head + 1)), ['{}', '{}'])
+})

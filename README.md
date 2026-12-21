@@ -93,6 +93,8 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 | `Cmd+L Enter` | Insert `\item` on a new line |
 | `Cmd+L X` | Close the innermost open environment with its `\end{…}` (or `\]`) |
 | `Cmd+L J` | Jump between a `\begin{…}` and its `\end{…}` (or `\[` and `\]`); elsewhere, to the enclosing `\begin` |
+| `Cmd+L W` | Wrap the selection in a command, `\{…}`, with the cursor where the name goes |
+| `Cmd+L Shift+W` | Wrap the selected lines in an environment; type the name once for both `\begin{}` and `\end{}`, then press Escape |
 
 - With **Continue lists on Enter** on, Enter at the end of an `\item` line adds the next `\item` (`\item[]` after a description item). Enter on an empty `\item` removes it, ending the list. An open completion list still takes Enter first.
 - Turn **LaTeX editing shortcuts** off if another tool needs `Cmd+L` in the editor.

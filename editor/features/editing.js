@@ -40,7 +40,9 @@ export function editingBindings(settings, { context = () => ({}), notify = () =>
     bindings.push(
       ...chord('Enter', commands.insertItem),
       ...chord('x', commands.closeEnvironment),
-      ...chord('j', commands.jumpToPair)
+      ...chord('j', commands.jumpToPair),
+      ...chord('w', commands.wrapInCommand),
+      ...chord('Shift-w', commands.wrapInEnvironment)
     )
   }
   return bindings
