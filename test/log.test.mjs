@@ -114,6 +114,11 @@ test('bibIssues reads the .blg, resolves .bib files and locates keyed warnings',
   ])
   assert.ok(issues.every((issue) => issue.source === 'bibtex' && !('key' in issue)))
 
+  // A .bib outside the searched folders (found by kpsewhich) gets no location.
+  await writeFile(path.join(out, 'main.blg'), 'Database file #1: tree.bib\nI was expecting a `,\' or a `}\'---line 3 of file tree.bib\n')
+  assert.deepEqual((await bibIssues({ outDir: out, base: 'main', dirs: [source] })).map(({ file, line }) => [file, line]), [[null, null]])
+  await writeFile(path.join(out, 'main.blg'), BIBTEX_BLG)
+
   // keep() hides warnings only.
   const errorsOnly = await bibIssues({ outDir: out, base: 'main', dirs: [source], keep: () => false })
   assert.deepEqual(errorsOnly.map(({ severity }) => severity), ['error'])

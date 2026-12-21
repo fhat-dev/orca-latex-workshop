@@ -164,6 +164,10 @@ export async function bibIssues({ outDir, base, dirs, keep = () => true }) {
       if (found) {
         file = found.file
         if (!line && issue.key) line = findEntryLine(found.text, issue.key)
+      } else {
+        // Found by kpsewhich outside the document folders: a bare name would point at a
+        // project file that does not exist, so keep the message without a location.
+        file = null
       }
     } else if (issue.key) {
       for (const source of sources) {
