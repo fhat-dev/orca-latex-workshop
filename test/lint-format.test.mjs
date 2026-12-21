@@ -159,8 +159,12 @@ test('tex format on save: fixes, then tex-fmt, and failures keep the text', asyn
   const logs = []
   const log = (line) => logs.push(line)
   const settings = { formatTexOnSave: 'quotes, tex-fmt' }
-  const texFmt = async (text) => text.toUpperCase()
+  let seenFolder
+  const texFmt = async (text, folder) => { seenFolder = folder; return text.toUpperCase() }
   assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"\r\n' }, settings, log, { texFmt }), "``A''\r\n")
+  assert.equal(seenFolder, '/w')
+  await formatOnSave({ path: 'a.tex', text: 'x' }, settings, log, { texFmt, folder: '/tree/paper' })
+  assert.equal(seenFolder, '/tree/paper')
   assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, {}, log, { texFmt }), null)
   const failing = async () => { throw new Error('boom') }
   assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, settings, log, { texFmt: failing }), "``a''")
@@ -168,18 +172,54 @@ test('tex format on save: fixes, then tex-fmt, and failures keep the text', asyn
   assert.equal(await formatOnSave({ path: '/w/a.sty', text: '"a"' }, settings, log, { texFmt }), null)
 })
 
-test('runTexFmt pipes the text through tex-fmt --stdin', { skip: process.platform === 'win32' }, async (t) => {
+test('runTexFmt pipes the text through tex-fmt --stdin in the file\'s folder', { skip: process.platform === 'win32' }, async (t) => {
+  const { chmod, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { runTexFmt } = await import('../worker/format/hooks.mjs')
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-texfmt-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const tool = path.join(directory, 'tex-fmt')
+  await writeFile(tool, `#!${process.execPath}\nif (process.argv[2] !== '--stdin') process.exit(3)\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(s.trim()+'\\n% '+process.cwd()+'\\n'))\n`)
+  await chmod(tool, 0o755)
+  assert.equal(await runTexFmt('x  ', directory, {}, { path: tool }), `x\n% ${directory}\n`)
+  await assert.rejects(runTexFmt('x', directory, {}, { path: null }), /tex-fmt is not installed/)
+  await writeFile(tool, `#!${process.execPath}\nprocess.stderr.write('bad input\\n');process.exit(1)\n`)
+  await assert.rejects(runTexFmt('x', directory, {}, { path: tool }), /tex-fmt failed: bad input/)
+})
+
+test('large non-ASCII tex-fmt output comes back whole, and cut-off output fails', { skip: process.platform === 'win32', timeout: 20_000 }, async (t) => {
   const { chmod, mkdtemp, rm, writeFile } = await import('node:fs/promises')
   const os = await import('node:os')
   const path = await import('node:path')
   const { runTexFmt } = await import('../worker/format/hooks.mjs')
+  const { runTool } = await import('../worker/lint/tools.mjs')
   const directory = await mkdtemp(path.join(os.tmpdir(), 'orca-latex-texfmt-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const tool = path.join(directory, 'tex-fmt')
-  await writeFile(tool, `#!${process.execPath}\nif (process.argv[2] !== '--stdin') process.exit(3)\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(s.trim()+'\\n% formatted\\n'))\n`)
+  // Pass-through: multi-byte characters get split across pipe chunks.
+  await writeFile(tool, `#!${process.execPath}\nprocess.stdin.pipe(process.stdout)\n`)
   await chmod(tool, 0o755)
-  assert.equal(await runTexFmt('x  ', path.join(directory, 'a.tex'), {}, { path: tool }), 'x\n% formatted\n')
-  await assert.rejects(runTexFmt('x', 'a.tex', {}, { path: null }), /tex-fmt is not installed/)
-  await writeFile(tool, `#!${process.execPath}\nprocess.stderr.write('bad input\\n');process.exit(1)\n`)
-  await assert.rejects(runTexFmt('x', 'a.tex', {}, { path: tool }), /tex-fmt failed: bad input/)
+  const text = '✓'.repeat(200_000) + '\n' + 'é'.repeat(3_000_000)
+  const output = await runTexFmt(text, directory, {}, { path: tool })
+  assert.equal(output.length, text.length)
+  assert.equal(output, text)
+  // Output past the limit is reported, never returned as if complete.
+  const cut = await runTool(tool, [], { input: 'abcdef', outputLimit: 3 })
+  assert.equal(cut.truncated, true)
+  assert.equal(cut.stdout, 'abc')
+  await writeFile(tool, `#!${process.execPath}\nprocess.stdout.write('x'.repeat(${12 * 1024 * 1024}))\n`)
+  await assert.rejects(runTexFmt('short', directory, {}, { path: tool }), /more than the plugin reads/)
+})
+
+test('the save hook finds the folder of a worktree-relative path', async () => {
+  const path = await import('node:path')
+  const { fileFolder } = await import('../worker/format/hooks.mjs')
+  const root = path.resolve('/w/tree')
+  const orca = { host: { async call(method) { assert.equal(method, 'workspace.list'); return { workspaces: [{ id: 'ws', path: root, hostId: 'local' }] } } } }
+  assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: 'paper/main.tex' }), path.join(root, 'paper'))
+  assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: path.join(root, 'a.tex') }), root)
+  assert.equal(await fileFolder(orca, { workspaceId: 'other', path: 'main.tex' }), undefined)
+  assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: '../escape.tex' }), undefined)
+  assert.equal(await fileFolder(orca, { workspaceId: null, path: 'main.tex' }), undefined)
 })

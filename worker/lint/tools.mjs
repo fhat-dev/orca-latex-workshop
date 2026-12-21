@@ -48,34 +48,60 @@ export async function findTool(name, extraDir = '', { fresh = false } = {}) {
 }
 
 /**
- * Runs a tool without a shell. Resolves with { code, stdout, stderr, timedOut }; never rejects
- * for a non-zero exit, since lint tools use exit codes to say they found something.
+ * Runs a tool without a shell. Resolves with { code, stdout, stderr, timedOut, truncated };
+ * never rejects for a non-zero exit, since lint tools use exit codes to say they found something.
+ * Output is decoded once at the end, so a character split across pipe chunks stays whole;
+ * `truncated` is true when a stream passed `outputLimit` bytes and its end was dropped.
  */
-export function runTool(command, args, { cwd, env, signal, input, timeoutMs = TOOL_TIMEOUT_MS } = {}) {
+export function runTool(command, args, { cwd, env, signal, input, timeoutMs = TOOL_TIMEOUT_MS, outputLimit = OUTPUT_LIMIT } = {}) {
   return new Promise((resolve) => {
-    let stdout = ''
-    let stderr = ''
+    if (signal?.aborted) {
+      resolve({ code: -1, stdout: '', stderr: 'Stopped.', timedOut: false, truncated: false })
+      return
+    }
     let timedOut = false
+    let truncated = false
     let child
     try {
       child = spawn(command, args, { cwd, env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
     } catch (error) {
-      resolve({ code: -1, stdout, stderr: error.message, timedOut })
+      resolve({ code: -1, stdout: '', stderr: error.message, timedOut, truncated })
       return
     }
-    const limit = (text, chunk) => (text.length < OUTPUT_LIMIT ? text + chunk.toString('utf8') : text)
-    child.stdout.on('data', (chunk) => { stdout = limit(stdout, chunk) })
-    child.stderr.on('data', (chunk) => { stderr = limit(stderr, chunk) })
+    const collector = () => {
+      const chunks = []
+      let size = 0
+      return {
+        add(chunk) {
+          if (size >= outputLimit) {
+            truncated = true
+            return
+          }
+          const room = outputLimit - size
+          if (chunk.length > room) truncated = true
+          chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk)
+          size += Math.min(chunk.length, room)
+        },
+        text: () => Buffer.concat(chunks).toString('utf8')
+      }
+    }
+    const stdout = collector()
+    const stderr = collector()
+    child.stdout.on('data', (chunk) => stdout.add(chunk))
+    child.stderr.on('data', (chunk) => stderr.add(chunk))
     const kill = () => child.kill('SIGKILL')
     const timer = setTimeout(() => {
       timedOut = true
       kill()
     }, timeoutMs)
     signal?.addEventListener('abort', kill, { once: true })
+    let finished = false
     const done = (code, extra = '') => {
+      if (finished) return
+      finished = true
       clearTimeout(timer)
       signal?.removeEventListener('abort', kill)
-      resolve({ code, stdout, stderr: stderr + extra, timedOut })
+      resolve({ code, stdout: stdout.text(), stderr: stderr.text() + extra, timedOut, truncated })
     }
     child.on('error', (error) => done(-1, error.message))
     child.on('close', (code) => done(code ?? -1))

@@ -17,13 +17,19 @@ async function findTexFmt(settings) {
   return findTool('tex-fmt', path.join(os.homedir(), '.cargo', 'bin'))
 }
 
-/** Runs `tex-fmt --stdin` on `text`; resolves with the formatted text or throws. */
-export async function runTexFmt(text, file, settings, tool) {
+/**
+ * Runs `tex-fmt --stdin` on `text` in `folder` (so it finds the project's tex-fmt.toml);
+ * resolves with the formatted text or throws.
+ */
+export async function runTexFmt(text, folder, settings, tool) {
   tool ??= await findTexFmt(settings)
   if (!tool.path) throw new Error('tex-fmt is not installed. Install it or set the Extra TeX bin folder.')
-  const cwd = path.isAbsolute(file) ? path.dirname(file) : undefined
-  const result = await runTool(tool.path, ['--stdin'], { cwd, input: text, timeoutMs: TEX_FMT_TIMEOUT_MS })
+  const cwd = folder && path.isAbsolute(folder) ? folder : undefined
+  // Room for the whole formatted file: output past the limit fails rather than being cut off.
+  const outputLimit = Math.max(4 * 1024 * 1024, 2 * Buffer.byteLength(text) + 1024 * 1024)
+  const result = await runTool(tool.path, ['--stdin'], { cwd, input: text, timeoutMs: TEX_FMT_TIMEOUT_MS, outputLimit })
   if (result.timedOut) throw new Error('tex-fmt took too long.')
+  if (result.truncated) throw new Error('tex-fmt printed more than the plugin reads; the file was saved unformatted.')
   if (result.code !== 0 || (!result.stdout.trim() && text.trim())) {
     throw new Error(`tex-fmt failed: ${(result.stderr.trim().split('\n').pop() || `exit code ${result.code}`).slice(0, 300)}`)
   }
@@ -31,7 +37,8 @@ export async function runTexFmt(text, file, settings, tool) {
 }
 
 /** The formatted text for a save of `path`, or null to leave it unchanged. */
-export async function formatOnSave({ path: file, text }, settings = {}, log = () => {}, { texFmt = runTexFmt } = {}) {
+/** `folder` is the saved file's absolute folder, when known (see `fileFolder`). */
+export async function formatOnSave({ path: file, text }, settings = {}, log = () => {}, { texFmt = runTexFmt, folder } = {}) {
   if (typeof file !== 'string' || typeof text !== 'string') return null
   let result = text
   try {
@@ -43,7 +50,8 @@ export async function formatOnSave({ path: file, text }, settings = {}, log = ()
       if (steps.has('tex-fmt')) {
         // A tex-fmt failure keeps the other fixes.
         const separator = result.includes('\r\n') ? '\r\n' : '\n'
-        result = await texFmt(result, file, settings).then(
+        folder ??= path.isAbsolute(file) ? path.dirname(file) : undefined
+        result = await texFmt(result, folder, settings).then(
           (formatted) => formatted.replace(/\r?\n/g, separator),
           (error) => {
             log(`Did not run tex-fmt on ${file}: ${error.message}`)
@@ -58,9 +66,30 @@ export async function formatOnSave({ path: file, text }, settings = {}, log = ()
   return result === text ? null : result
 }
 
+/**
+ * The saved file's absolute folder. Orca sends a worktree file's path relative to its
+ * workspace, so a relative path is resolved against the workspace's folder.
+ */
+export async function fileFolder(orca, { workspaceId, path: file }) {
+  if (typeof file !== 'string') return undefined
+  if (path.isAbsolute(file)) return path.dirname(file)
+  if (!workspaceId) return undefined
+  const { workspaces } = await orca.host.call('workspace.list')
+  const row = workspaces.find((item) => item.id === workspaceId)
+  if (!row?.path || row.hostId !== undefined && row.hostId !== 'local') return undefined
+  const absolute = path.resolve(row.path, file)
+  const relative = path.relative(row.path, absolute)
+  return relative.startsWith('..') || path.isAbsolute(relative) ? undefined : path.dirname(absolute)
+}
+
 export function registerFormatHooks(orca, getSettings) {
   return orca.hooks.on('editor.save.before', async (event, next) => {
-    const text = await formatOnSave(event, getSettings() ?? {}, (message) => orca.log(message))
+    const settings = getSettings() ?? {}
+    // Only tex-fmt needs the folder; skip the workspace lookup otherwise.
+    const folder = /\.tex$/i.test(event?.path ?? '') && /tex-fmt/i.test(String(settings.formatTexOnSave ?? ''))
+      ? await fileFolder(orca, event).catch(() => undefined)
+      : undefined
+    const text = await formatOnSave(event, settings, (message) => orca.log(message), { folder })
     return text === null ? next() : next({ ...event, text })
   })
 }
