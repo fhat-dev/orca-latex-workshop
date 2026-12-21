@@ -1,5 +1,6 @@
 // A small, forgiving BibTeX parser: entries with key, type, fields and line. Handles @string
 // macros, `#` concatenation, braces and quotes; skips @comment and @preamble.
+import { closingBraces } from './tex.mjs'
 
 const MONTHS = {
   jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
@@ -21,28 +22,25 @@ function skip(text, pos) {
 }
 
 function readBraced(text, pos) {
-  let depth = 0
-  for (let i = pos; i < text.length; i += 1) {
-    if (text[i] === '\\') {
-      i += 1
-      continue
-    }
-    if (text[i] === '{') depth += 1
-    else if (text[i] === '}' && --depth === 0) return { value: text.slice(pos + 1, i), end: i + 1 }
-  }
-  return null
+  const end = closingBraces(text)[pos]
+  return end < 0 ? null : { value: text.slice(pos + 1, end), end: end + 1 }
 }
 
+// A quoted value ends at the next `"` outside braces. A new entry at the start of a line, or more
+// than MAX_QUOTED characters, means it was never closed; braces are skipped with the precomputed
+// matches, so broken files stay close to linear.
+const MAX_QUOTED = 16 * 1024
+
 function readQuoted(text, pos) {
-  let depth = 0
-  for (let i = pos + 1; i < text.length; i += 1) {
-    if (text[i] === '\\') {
-      i += 1
-      continue
-    }
-    if (text[i] === '{') depth += 1
-    else if (text[i] === '}') depth -= 1
-    else if (text[i] === '"' && depth === 0) return { value: text.slice(pos + 1, i), end: i + 1 }
+  const close = closingBraces(text)
+  for (let i = pos + 1, stop = Math.min(text.length, pos + MAX_QUOTED); i < stop; i += 1) {
+    const char = text[i]
+    if (char === '\\') i += 1
+    else if (char === '{') {
+      if (close[i] < 0) return null
+      i = close[i]
+    } else if (char === '"') return { value: text.slice(pos + 1, i), end: i + 1 }
+    else if (char === '\n' && text[i + 1] === '@') return null
   }
   return null
 }
@@ -70,9 +68,12 @@ function readValue(text, pos, strings) {
   }
 }
 
-/** Removes outer braces used for case protection and collapses whitespace. */
+/**
+ * Collapses whitespace. The delimiting braces or quotes are already gone; inner braces (case
+ * protection, math, \url{…}) are kept so consumers see valid TeX.
+ */
 export function cleanBibValue(value) {
-  return value.replace(/\s+/g, ' ').replace(/[{}]/g, '').trim()
+  return value.replace(/\s+/g, ' ').trim()
 }
 
 /** Parses BibTeX text. `file` is copied onto each entry. */

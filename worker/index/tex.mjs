@@ -76,43 +76,70 @@ export function lineAt(starts, offset) {
   return low + 1
 }
 
+// An optional argument may not run further than this; a `[` with no `]` nearby is plain text.
+const MAX_OPTIONAL = 4096
+const MAX_SPACE = 1024
+
+let braceText = null
+let braceClose = null
+
+/**
+ * For each `{` in `text`, the offset of its matching `}`, or -1 when it is never closed. Computed
+ * in one pass and kept for the last text, so reading many arguments (or many unclosed ones) stays
+ * linear in the size of the file.
+ */
+export function closingBraces(text) {
+  if (text === braceText) return braceClose
+  const close = new Int32Array(text.length).fill(-1)
+  const stack = []
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
+    if (char === '\\') i += 1
+    else if (char === '{') stack.push(i)
+    else if (char === '}' && stack.length) close[stack.pop()] = i
+  }
+  braceText = text
+  braceClose = close
+  return close
+}
+
 function skipSpace(text, pos) {
   // TeX skips spaces and at most one line break between arguments; be a little more lenient.
-  while (pos < text.length && /\s/.test(text[pos])) pos += 1
+  const stop = Math.min(text.length, pos + MAX_SPACE)
+  while (pos < stop && /\s/.test(text[pos])) pos += 1
   return pos
 }
 
 /** Reads a balanced group opened by `open` at or after `pos` (whitespace allowed). */
-function readDelimited(text, pos, open, close) {
+function readDelimited(text, pos, open) {
   const start = skipSpace(text, pos)
   if (text[start] !== open) return null
-  let depth = 0
-  for (let i = start; i < text.length; i += 1) {
+  const close = closingBraces(text)
+  if (open === '{') {
+    const end = close[start]
+    return end < 0 ? null : { value: text.slice(start + 1, end), end: end + 1 }
+  }
+  const stop = Math.min(text.length, start + MAX_OPTIONAL)
+  for (let i = start + 1; i < stop; i += 1) {
     const char = text[i]
-    if (char === '\\') {
-      i += 1
-      continue
-    }
-    if (char === '{' ) depth += 1
-    else if (char === '}') depth -= 1
-    if (open === '[') {
-      if (char === ']' && depth === 0) return { value: text.slice(start + 1, i), end: i + 1 }
-    } else if (depth === 0) {
-      return { value: text.slice(start + 1, i), end: i + 1 }
-    }
-    if (depth < 0) return null
+    if (char === '\\') i += 1
+    else if (char === '{') {
+      if (close[i] < 0) return null
+      i = close[i]
+    } else if (char === '}') return null
+    else if (char === ']') return { value: text.slice(start + 1, i), end: i + 1 }
   }
   return null
 }
 
 /** `{…}` at `pos`, balanced: `{ value, end }` or null. */
 export function readGroup(text, pos) {
-  return readDelimited(text, pos, '{', '}')
+  return readDelimited(text, pos, '{')
 }
 
 /** `[…]` at `pos`, with braces inside allowed: `{ value, end }` or null. */
 export function readOptional(text, pos) {
-  return readDelimited(text, pos, '[', ']')
+  return readDelimited(text, pos, '[')
 }
 
 /** A `{\name}` group or a bare `\name` token. */

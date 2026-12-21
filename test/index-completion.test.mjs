@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { parseAux } from '../worker/index/aux.mjs'
+import { parseAux, readAux } from '../worker/index/aux.mjs'
 import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'
@@ -81,11 +82,11 @@ test('parseBib reads entries, strings, concatenation and skips comments', () => 
   assert.equal(entries.length, 2)
   assert.deepEqual(entries[0], {
     key: 'knuth84', type: 'article', file: 'refs.bib', line: 3,
-    fields: { author: 'Donald E. Knuth', title: 'Literate Programming', publisher: 'ACM Press New York', year: '1984', month: 'January' }
+    fields: { author: 'Donald E. Knuth', title: '{Literate} Programming', publisher: 'ACM Press New York', year: '1984', month: 'January' }
   })
   assert.equal(entries[1].key, 'lamport')
   assert.equal(entries[1].line, 9)
-  assert.equal(entries[1].fields.title, '\\LaTeX: A Document Preparation System')
+  assert.equal(entries[1].fields.title, '\\LaTeX{}: A Document Preparation System')
 })
 
 test('parseAux reads label numbers, hyperref types and contents lines', () => {
@@ -159,7 +160,7 @@ test('indexProject follows inputs and collects the project index', async (t) => 
   assert.deepEqual(index.documentClass, { name: 'article', options: '11pt', file: 'main.tex', line: 1 })
   assert.deepEqual(index.environments.map(({ name }) => name), ['note', 'theorem'])
   assert.deepEqual(index.sections.map(({ level, title, starred, short }) => [level, title, starred, short]), [
-    [2, 'Introduction to \\TeX', undefined, 'Intro'], [2, 'Unnumbered', true, undefined], [3, 'Two', undefined, undefined]
+    [2, 'Introduction to \\TeX', false, 'Intro'], [2, 'Unnumbered', true, undefined], [3, 'Two', false, undefined]
   ])
   assert.deepEqual(index.floats, [{ kind: 'figure', caption: 'A \\emph{plot}', label: 'fig:plot', file: 'main.tex', line: 20 }])
   assert.deepEqual(index.graphics, [{ path: 'plot', file: 'main.tex', line: 21, resolved: 'figs/plot.pdf' }])
@@ -469,4 +470,93 @@ test('no completion inside comments', () => {
   assert.equal(complete('text % \\sec', '', null), null)
   assert.ok(complete('50\\% see \\ref{', '', sample))
   assert.equal(complete('\\\\% \\ref{', '', sample), null)
+})
+
+test('kpsewhich gets only bare names, and its relative answers resolve from the root folder', async (t) => {
+  const outside = await project(t, { 'secret.bib': '@misc{SECRET, title={x}}\n' })
+  const root = await project(t, {
+    'main.tex': [
+      '\\documentclass{article}',
+      `\\addbibresource{-expand-var=${outside}/secret.bib}`,
+      '\\bibliography{../shared/refs}',
+      '\\addbibresource{lib.bib}'
+    ].join('\n'),
+    'elsewhere/lib.bib': '@misc{lib, title={y}}\n'
+  })
+  const log = path.join(root, 'kpsewhich.log')
+  const program = path.join(root, 'kpsewhich')
+  // Logs its arguments and answers with a path relative to its working folder, or echoes the argument.
+  await writeFile(program, `#!/bin/sh\necho "$@" >> '${log}'\nif [ "$1" = lib.bib ]; then echo elsewhere/lib.bib; else echo "$1"; fi\n`)
+  await chmod(program, 0o755)
+  const index = await indexProject({ root, rootFile: 'main.tex', kpsewhich: program })
+  assert.deepEqual(index.bib.map(({ key }) => key), ['lib'])
+  assert.deepEqual(index.bibFiles, ['elsewhere/lib.bib'])
+  assert.equal((await readFile(log, 'utf8')).trim(), 'lib.bib')
+})
+
+test('readAux reads only regular files inside the main .aux folder', async (t) => {
+  const outside = await project(t, { 'x.aux': '\\newlabel{outside}{{9}{9}}\n' })
+  const root = await project(t, {
+    'out/main.aux': [
+      '\\newlabel{inside}{{1}{1}}',
+      '\\@input{/dev/zero}',
+      `\\@input{${outside}/x.aux}`,
+      '\\@input{../escape.aux}',
+      '\\@input{fifo.aux}',
+      '\\@input{chapter.aux}'
+    ].join('\n'),
+    'out/chapter.aux': '\\newlabel{chapter}{{2}{2}}\n',
+    'escape.aux': '\\newlabel{escape}{{3}{3}}\n'
+  })
+  execFileSync('mkfifo', [path.join(root, 'out', 'fifo.aux')])
+  const { labels } = await readAux(path.join(root, 'out', 'main.aux'))
+  assert.deepEqual([...labels.keys()], ['inside', 'chapter'])
+})
+
+test('unclosed groups do not make indexing quadratic', async (t) => {
+  const size = 200 * 1024
+  const repeat = (unit) => unit.repeat(Math.ceil(size / unit.length))
+  const root = await project(t, {
+    'labels.tex': '\\documentclass{article}\n' + repeat('\\label{'),
+    'sections.tex': '\\documentclass{article}\n' + repeat('\\section['),
+    'bib.tex': '\\documentclass{article}\n\\bibliography{broken}\n',
+    'broken.bib': repeat('@misc{a, title={'),
+    'quoted.tex': '\\documentclass{article}\n\\bibliography{quoted}\n',
+    'quoted.bib': repeat('@misc{a, title="'),
+    'out/main.aux': repeat('\\newlabel{')
+  })
+  for (const rootFile of ['labels.tex', 'sections.tex', 'bib.tex', 'quoted.tex']) {
+    const started = performance.now()
+    await indexProject({ root, rootFile, auxFile: path.join(root, 'out', 'main.aux') })
+    const elapsed = performance.now() - started
+    assert.ok(elapsed < 1500, `${rootFile} took ${Math.round(elapsed)} ms`)
+    if (process.env.INDEX_TIMING) console.log(rootFile, Math.round(elapsed), 'ms')
+  }
+})
+
+test('floats match the list of figures by their short caption', async (t) => {
+  const root = await project(t, {
+    'main.tex': [
+      '\\documentclass{article}',
+      '\\begin{figure}\\caption[Short]{A much longer caption}\\end{figure}',
+      '\\begin{figure}\\caption{Second}\\end{figure}'
+    ].join('\n'),
+    'main.aux': [
+      '\\@writefile{lof}{\\contentsline {figure}{\\numberline {1}{\\ignorespaces Short}}{1}}',
+      '\\@writefile{lof}{\\contentsline {figure}{\\numberline {2}{\\ignorespaces Second}}{1}}'
+    ].join('\n')
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(index.floats.map(({ caption, long, number }) => [caption, long, number]), [
+    ['Short', 'A much longer caption', '1'], ['Second', undefined, '2']
+  ])
+})
+
+test('oversized inputs are reported as missing', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\documentclass{article}\n\\input{huge}\n',
+    'huge.tex': '%'.repeat(4 * 1024 * 1024 + 1)
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(index.missing, [{ path: 'huge.tex', file: 'main.tex', line: 2, reason: 'too large' }])
 })

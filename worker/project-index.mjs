@@ -15,6 +15,11 @@ import { isInside } from './files.mjs'
 
 const exec = promisify(execFile)
 const MAX_FILES = 1000
+const MAX_TOTAL_BYTES = 32 * 1024 * 1024
+const KPSEWHICH_MS = 5 * 60_000
+// A name kpsewhich may look up: no option-like leading `-`, no folders.
+const BARE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/
+const kpsewhichAnswers = new Map()
 const MAX_TEX_BYTES = 4 * 1024 * 1024
 const DEFAULT_BIB_BYTES = 2048 * 1024
 const GRAPHIC_EXTENSIONS = ['', '.pdf', '.png', '.jpg', '.jpeg', '.eps', '.svg']
@@ -81,6 +86,9 @@ async function insideFile(worktree, candidate) {
  * `kpsewhich` (absolute path, to find .bib files outside the worktree), `bibMaxBytes`, and
  * `overrides` ({ [worktree-relative path]: text }, e.g. an editor's unsaved buffer, used instead of
  * the saved file; the file must still exist).
+ *
+ * Paths are relative to the worktree with `/` separators, except a .bib file that only kpsewhich
+ * found outside the worktree: its `files`, `bibFiles` and `bib[].file` entries are absolute.
  */
 export async function indexProject({
   root, rootFile, signal, auxFile, kpsewhich, bibMaxBytes = DEFAULT_BIB_BYTES, overrides = {}
@@ -116,14 +124,25 @@ export async function indexProject({
     return null
   }
 
-  async function visit(file, baseDir) {
+  let totalBytes = 0
+
+  async function visit(file, baseDir, from) {
     check()
-    if (visited.has(file) || visited.size >= MAX_FILES) return
+    if (visited.has(file)) return
+    if (visited.size >= MAX_FILES) {
+      index.missing.push({ path: relative(file), ...from, reason: 'file limit' })
+      return
+    }
     visited.add(file)
     index.files.push({ path: relative(file), kind: kindOf(file) })
     const override = replaced.get(relative(file))
     const info = override === undefined ? await stat(file).catch(() => null) : { size: override.length }
-    if (!info || info.size > MAX_TEX_BYTES) return
+    if (!info) return
+    if (info.size > MAX_TEX_BYTES || totalBytes + info.size > MAX_TOTAL_BYTES) {
+      index.missing.push({ path: relative(file), ...from, reason: 'too large' })
+      return
+    }
+    totalBytes += info.size
     const raw = override ?? await readFile(file, 'utf8').catch(() => null)
     if (raw === null) return
     const text = cleanTex(raw)
@@ -155,7 +174,7 @@ export async function indexProject({
         if (!title) continue
         index.sections.push({
           level: SECTION_LEVELS[name], title: squash(title.value), ...at,
-          ...(star ? { starred: true } : {}), ...(short ? { short: squash(short.value) } : {})
+          starred: Boolean(star), ...(short ? { short: squash(short.value) } : {})
         })
       } else if (name === 'begin' || name === 'end') {
         const group = readGroup(text, after)
@@ -171,8 +190,13 @@ export async function indexProject({
         const short = readOptional(text, after)
         const caption = readGroup(text, short ? short.end : after)
         const float = floatStack.at(-1)
-        // With subfigures the main caption usually comes last, so the last one wins.
-        if (caption && float) float.caption = squash(caption.value)
+        // With subfigures the main caption usually comes last, so the last one wins. Lists of
+        // figures show the short caption, so `caption` is the short one and `long` the full text.
+        if (caption && float) {
+          float.caption = squash(short ? short.value : caption.value)
+          if (short) float.long = squash(caption.value)
+          else delete float.long
+        }
       } else if (MACRO_DEFINERS.has(name)) {
         const macro = readCommandName(text, after)
         if (!macro) continue
@@ -301,7 +325,7 @@ export async function indexProject({
         const found = await resolveTex(target, directories)
         if (found && !visited.has(found)) {
           index.includes.push({ ...at, target: relative(found) })
-          await visit(found, nextBase)
+          await visit(found, nextBase, at)
         } else if (!found) index.missing.push({ path: target, ...at })
       }
     }
@@ -329,10 +353,7 @@ export async function indexProject({
       found = await insideFile(worktree, path.resolve(directory, request.name))
       if (found) break
     }
-    if (!found && kpsewhich && !path.isAbsolute(request.name)) {
-      found = await exec(kpsewhich, [request.name], { cwd: rootDir, timeout: 5000, signal })
-        .then(({ stdout }) => stdout.trim().split('\n')[0] || null, () => null)
-    }
+    if (!found && kpsewhich && BARE_NAME.test(request.name)) found = await lookUp(kpsewhich, request.name)
     const at = { file: request.file, line: request.line }
     if (!found) {
       index.missing.push({ path: request.name, ...at })
@@ -355,6 +376,18 @@ export async function indexProject({
     index.bibFiles.push(name)
     index.files.push({ path: name, kind: 'bib' })
     index.bib.push(...parseBib(text, name))
+  }
+
+  async function lookUp(program, name) {
+    const key = [program, rootDir, name].join('\0')
+    const cached = kpsewhichAnswers.get(key)
+    if (cached && Date.now() - cached.time < KPSEWHICH_MS) return cached.result
+    const result = await exec(program, [name], { cwd: rootDir, timeout: 5000, signal })
+      .then(({ stdout }) => stdout.trim().split('\n')[0] || null, () => null)
+    // kpsewhich may answer relative to its working folder.
+    const absolute = result ? path.resolve(rootDir, result) : null
+    if (!signal?.aborted) kpsewhichAnswers.set(key, { time: Date.now(), result: absolute })
+    return absolute
   }
 
   check()

@@ -1,6 +1,7 @@
 // Reads label and table-of-contents numbers from a build's .aux files.
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { isInside } from '../files.mjs'
 import { readGroup } from './tex.mjs'
 
 const MAX_AUX_FILES = 200
@@ -78,23 +79,32 @@ export function parseAux(text) {
   return { labels, contents, inputs, sequence }
 }
 
-/** Reads `file` and every .aux it pulls in with \@input. Missing files give empty results. */
+/**
+ * Reads `file` and every .aux it pulls in with \@input. Missing files give empty results. A
+ * document can write any \@input line into its .aux, so only regular files inside the main .aux's
+ * folder are read, within a total size budget.
+ */
 export async function readAux(file, signal) {
   const labels = new Map()
   const contents = []
   const seen = new Set()
   let bytes = 0
+  const folder = await realpath(path.dirname(file)).catch(() => null)
+  if (!folder) return { labels, contents }
   async function visit(current) {
     if (seen.has(current) || seen.size >= MAX_AUX_FILES || signal?.aborted) return
     seen.add(current)
+    const target = await realpath(current).catch(() => null)
+    if (!target || !isInside(folder, target)) return
+    const info = await stat(target).catch(() => null)
+    if (!info?.isFile() || bytes + info.size > MAX_AUX_BYTES) return
+    bytes += info.size
     let text
     try {
-      text = await readFile(current, 'utf8')
+      text = await readFile(target, 'utf8')
     } catch {
       return
     }
-    bytes += text.length
-    if (bytes > MAX_AUX_BYTES) return
     const parsed = parseAux(text)
     for (const [name, value] of parsed.labels) labels.set(name, value)
     for (const item of parsed.sequence) {
