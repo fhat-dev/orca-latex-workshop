@@ -225,3 +225,15 @@ test('select section takes the heading and its body, then the parent section', (
   assert.equal(run(commands.selectSection, doc.replace('b|', 'b').replace('d\n', 'd|\n')), doc.replace('b|', 'b').replace('\\section{D}\nd\n', '«\\section{D}\nd\n»'))
   assert.equal(run(commands.selectSection, 'no| sections'), null)
 })
+
+test('promote and demote shift sectioning commands on the selected lines', () => {
+  const promote = commands.shiftSections(-1)
+  const demote = commands.shiftSections(1)
+  assert.equal(run(promote, '\\subsection*[Short]{Long|}'), '\\section*[Short]{Long|}')
+  assert.equal(run(demote, '«\\section{A}\ntext \\section{B}\n% \\section{C}\n\\paragraph{D}»'),
+    '«\\subsection{A}\ntext \\subsection{B}\n% \\section{C}\n\\subparagraph{D}»')
+  assert.equal(run(promote, '\\part{A}|'), null)
+  assert.equal(run(demote, '\\subparagraph{A}|'), null)
+  assert.equal(run(demote, 'plain|'), null)
+  assert.equal(run(demote, '\\sectionmark{x}|'), null)
+})

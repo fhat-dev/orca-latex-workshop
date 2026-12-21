@@ -103,6 +103,7 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 | `Cmd+L M` | Toggle the display math around the cursor between `\[…\]` and `equation*` (see **Display math toggle**); `equation` and `displaymath` also become `\[…\]` |
 | `Cmd+L A` | Select the content of the environment around the cursor; press again for the whole environment, then the enclosing one |
 | `Cmd+L H` | Select the section around the cursor, from its heading to the next heading of the same level; press again for the enclosing section |
+| `Cmd+L [`, `Cmd+L ]` | Promote or demote the sectioning commands on the selected lines (`\part` … `\subparagraph`), keeping `*` and short titles |
 
 - With **Continue lists on Enter** on, Enter at the end of an `\item` line adds the next `\item` (`\item[]` after a description item). Enter on an empty `\item` removes it, ending the list. An open completion list still takes Enter first.
 - Font keys wrap the selection, or unwrap it when it already is that command. With no selection they unwrap the command around the cursor, or insert an empty one. Inside `\text{…}` in math they use the text commands.

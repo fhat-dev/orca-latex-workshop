@@ -5,7 +5,7 @@
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
 import { EditorSelection, indentUnit } from '../vendor/codemirror.mjs'
-import { documentEnd, enclosingPairs, mathModeAt, pairEnvironments, sectionHeadings } from './latex-structure.js'
+import { documentEnd, enclosingPairs, mathModeAt, pairEnvironments, SECTION_LEVELS, sectionHeadings } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
 
@@ -389,4 +389,34 @@ export function selectSection({ state, dispatch }) {
   if (!section) return false
   dispatch(state.update({ selection: EditorSelection.single(section.from, section.to), scrollIntoView: true, userEvent: 'select' }))
   return true
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sectioning levels
+
+/**
+ * Move every sectioning command on the selected lines (the cursor line when nothing is selected)
+ * one level up (`-1`, promote: `\subsection` → `\section`) or down (`+1`, demote), keeping `*` and
+ * the optional short title. `\part` and `\subparagraph` stay where they are at either end.
+ */
+export function shiftSections(step) {
+  return ({ state, dispatch }) => {
+    if (state.readOnly) return false
+    const headings = sectionHeadings(state.doc.toString())
+    const changes = []
+    const seen = new Set()
+    for (const range of state.selection.ranges) {
+      const from = state.doc.lineAt(range.from).from
+      const to = state.doc.lineAt(range.to).to
+      for (const heading of headings) {
+        if (heading.from < from || heading.from > to || seen.has(heading.from)) continue
+        seen.add(heading.from)
+        const level = Math.min(SECTION_LEVELS.length - 1, Math.max(0, heading.level + step))
+        if (level !== heading.level) changes.push({ from: heading.from + 1, to: heading.to, insert: SECTION_LEVELS[level] })
+      }
+    }
+    if (!changes.length) return false
+    dispatch(state.update({ changes, scrollIntoView: true, userEvent: 'input' }))
+    return true
+  }
 }
