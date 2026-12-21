@@ -80,27 +80,37 @@ export function lineAt(starts, offset) {
 const MAX_OPTIONAL = 4096
 const MAX_SPACE = 1024
 
-let braceText = null
-let braceClose = null
-
 /**
- * For each `{` in `text`, the offset of its matching `}`, or -1 when it is never closed. Computed
- * in one pass and kept for the last text, so reading many arguments (or many unclosed ones) stays
- * linear in the size of the file.
+ * Matches every `{` and `[` of `text` in one pass: `close[i]` is the offset of the `}` closing the
+ * `{` at `i`, and `bracket[i]` the first `]` at the same brace depth after the `[` at `i` (before
+ * its group closes), or -1. Readers given this object answer in constant time, so a file full of
+ * arguments, closed or not, is read in linear time. Callers keep it for one text; nothing is cached
+ * between texts.
  */
-export function closingBraces(text) {
-  if (text === braceText) return braceClose
+export function scanGroups(text) {
   const close = new Int32Array(text.length).fill(-1)
-  const stack = []
+  const bracket = new Int32Array(text.length).fill(-1)
+  const braces = []
+  const pending = [[]]
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i]
     if (char === '\\') i += 1
-    else if (char === '{') stack.push(i)
-    else if (char === '}' && stack.length) close[stack.pop()] = i
+    else if (char === '{') {
+      braces.push(i)
+      pending.push([])
+    } else if (char === '}') {
+      if (braces.length) {
+        close[braces.pop()] = i
+        pending.pop()
+      } else pending[0] = []
+    } else if (char === '[') pending.at(-1).push(i)
+    else if (char === ']') {
+      const open = pending.at(-1)
+      for (const at of open) bracket[at] = i
+      open.length = 0
+    }
   }
-  braceText = text
-  braceClose = close
-  return close
+  return { text, close, bracket }
 }
 
 function skipSpace(text, pos) {
@@ -110,41 +120,52 @@ function skipSpace(text, pos) {
   return pos
 }
 
-/** Reads a balanced group opened by `open` at or after `pos` (whitespace allowed). */
-function readDelimited(text, pos, open) {
-  const start = skipSpace(text, pos)
-  if (text[start] !== open) return null
-  const close = closingBraces(text)
-  if (open === '{') {
-    const end = close[start]
-    return end < 0 ? null : { value: text.slice(start + 1, end), end: end + 1 }
-  }
-  const stop = Math.min(text.length, start + MAX_OPTIONAL)
-  for (let i = start + 1; i < stop; i += 1) {
+/** Finds the end of a group by scanning; for short strings such as an argument's value. */
+function scanEnd(text, start, open) {
+  let depth = 0
+  const stop = open === '[' ? Math.min(text.length, start + MAX_OPTIONAL) : text.length
+  for (let i = start; i < stop; i += 1) {
     const char = text[i]
     if (char === '\\') i += 1
-    else if (char === '{') {
-      if (close[i] < 0) return null
-      i = close[i]
-    } else if (char === '}') return null
-    else if (char === ']') return { value: text.slice(start + 1, i), end: i + 1 }
+    else if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (open === '{' && depth === 0) return i
+      if (depth < 0) return -1
+    } else if (char === ']' && open === '[' && depth === 0) return i
   }
-  return null
+  return -1
 }
 
-/** `{…}` at `pos`, balanced: `{ value, end }` or null. */
-export function readGroup(text, pos) {
-  return readDelimited(text, pos, '{')
+/**
+ * Reads a balanced group opened by `open` at or after `pos` (whitespace allowed). `source` is the
+ * text, or `scanGroups(text)` for long texts read many times.
+ */
+function readDelimited(source, pos, open) {
+  const scanned = typeof source !== 'string'
+  const text = scanned ? source.text : source
+  const start = skipSpace(text, pos)
+  if (text[start] !== open) return null
+  const end = !scanned ? scanEnd(text, start, open)
+    : open === '{' ? source.close[start]
+      : source.bracket[start] - start > MAX_OPTIONAL ? -1 : source.bracket[start]
+  return end < 0 ? null : { value: text.slice(start + 1, end), end: end + 1 }
+}
+
+/** `{…}` at `pos`, balanced: `{ value, end }` or null. `source`: text or `scanGroups(text)`. */
+export function readGroup(source, pos) {
+  return readDelimited(source, pos, '{')
 }
 
 /** `[…]` at `pos`, with braces inside allowed: `{ value, end }` or null. */
-export function readOptional(text, pos) {
-  return readDelimited(text, pos, '[')
+export function readOptional(source, pos) {
+  return readDelimited(source, pos, '[')
 }
 
 /** A `{\name}` group or a bare `\name` token. */
-export function readCommandName(text, pos) {
-  const group = readGroup(text, pos)
+export function readCommandName(source, pos) {
+  const text = typeof source === 'string' ? source : source.text
+  const group = readGroup(source, pos)
   if (group) {
     const name = /^\s*(\\[a-zA-Z@]+|\\.)\s*$/.exec(group.value)
     return name ? { value: name[1], end: group.end } : null

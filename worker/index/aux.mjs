@@ -2,7 +2,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from '../files.mjs'
-import { readGroup } from './tex.mjs'
+import { readGroup, scanGroups } from './tex.mjs'
 
 const MAX_AUX_FILES = 200
 const MAX_AUX_BYTES = 8 * 1024 * 1024
@@ -22,12 +22,13 @@ export function parseAux(text) {
   const inputs = []
   // Contents entries and \@input lines in file order, so chapter entries land in place.
   const sequence = []
+  const groups = scanGroups(text)
   const command = /\\(newlabel|@writefile|@input)\b/g
   let match
   while ((match = command.exec(text))) {
     const start = match.index + match[0].length
     if (match[1] === '@input') {
-      const file = readGroup(text, start)
+      const file = readGroup(groups, start)
       if (file) {
         inputs.push(file.value.trim())
         sequence.push({ input: file.value.trim() })
@@ -35,8 +36,8 @@ export function parseAux(text) {
       continue
     }
     if (match[1] === 'newlabel') {
-      const name = readGroup(text, start)
-      const body = name && readGroup(text, name.end)
+      const name = readGroup(groups, start)
+      const body = name && readGroup(groups, name.end)
       if (!body) continue
       command.lastIndex = body.end
       const label = name.value.trim()
@@ -53,8 +54,8 @@ export function parseAux(text) {
       })
       continue
     }
-    const list = readGroup(text, start)
-    const entry = list && readGroup(text, list.end)
+    const list = readGroup(groups, start)
+    const entry = list && readGroup(groups, list.end)
     if (!entry) continue
     command.lastIndex = entry.end
     if (!['toc', 'lof', 'lot'].includes(list.value)) continue

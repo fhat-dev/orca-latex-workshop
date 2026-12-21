@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { readAux } from './index/aux.mjs'
 import { parseBib } from './index/bib.mjs'
 import {
-  cleanTex, commaList, lineAt, lineStarts, normalizeTitle, readCommandName, readGroup, readOptional, squash
+  cleanTex, commaList, lineAt, lineStarts, normalizeTitle, readCommandName, readGroup, readOptional, scanGroups, squash
 } from './index/tex.mjs'
 import { isInside } from './files.mjs'
 
@@ -17,8 +17,9 @@ const exec = promisify(execFile)
 const MAX_FILES = 1000
 const MAX_TOTAL_BYTES = 32 * 1024 * 1024
 const KPSEWHICH_MS = 5 * 60_000
-// A name kpsewhich may look up: no option-like leading `-`, no folders.
-const BARE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/
+// A name kpsewhich may look up: a .bib file, no option-like leading `-`, no folders.
+const BARE_NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_.+-]*\.bib$/iu
+const MAX_LOOKUPS = 10
 const kpsewhichAnswers = new Map()
 const MAX_TEX_BYTES = 4 * 1024 * 1024
 const DEFAULT_BIB_BYTES = 2048 * 1024
@@ -146,6 +147,8 @@ export async function indexProject({
     const raw = override ?? await readFile(file, 'utf8').catch(() => null)
     if (raw === null) return
     const text = cleanTex(raw)
+    // One table per file: a child file parsed during an await gets its own.
+    const groups = scanGroups(text)
     const starts = lineStarts(text)
     const fileRel = relative(file)
     const fileDir = path.dirname(file)
@@ -161,7 +164,7 @@ export async function indexProject({
       const at = { file: fileRel, line }
 
       if (name === 'label') {
-        const group = readGroup(text, after)
+        const group = readGroup(groups, after)
         if (!group) continue
         const label = group.value.trim()
         if (!label || label.includes('#')) continue
@@ -169,15 +172,15 @@ export async function indexProject({
         const float = floatStack.at(-1)
         if (float && !float.label) float.label = label
       } else if (Object.hasOwn(SECTION_LEVELS, name)) {
-        const short = readOptional(text, after)
-        const title = readGroup(text, short ? short.end : after)
+        const short = readOptional(groups, after)
+        const title = readGroup(groups, short ? short.end : after)
         if (!title) continue
         index.sections.push({
           level: SECTION_LEVELS[name], title: squash(title.value), ...at,
           starred: Boolean(star), ...(short ? { short: squash(short.value) } : {})
         })
       } else if (name === 'begin' || name === 'end') {
-        const group = readGroup(text, after)
+        const group = readGroup(groups, after)
         if (!group) continue
         const env = group.value.trim()
         if (!Object.hasOwn(FLOATS, env)) continue
@@ -187,8 +190,8 @@ export async function indexProject({
           if (float) index.floats.push(float)
         }
       } else if (name === 'caption') {
-        const short = readOptional(text, after)
-        const caption = readGroup(text, short ? short.end : after)
+        const short = readOptional(groups, after)
+        const caption = readGroup(groups, short ? short.end : after)
         const float = floatStack.at(-1)
         // With subfigures the main caption usually comes last, so the last one wins. Lists of
         // figures show the short caption, so `caption` is the short one and `long` the full text.
@@ -198,11 +201,11 @@ export async function indexProject({
           else delete float.long
         }
       } else if (MACRO_DEFINERS.has(name)) {
-        const macro = readCommandName(text, after)
+        const macro = readCommandName(groups, after)
         if (!macro) continue
-        const count = readOptional(text, macro.end)
-        const fallback = count && readOptional(text, count.end)
-        const body = readGroup(text, (fallback ?? count ?? macro).end)
+        const count = readOptional(groups, macro.end)
+        const fallback = count && readOptional(groups, count.end)
+        const body = readGroup(groups, (fallback ?? count ?? macro).end)
         const args = count ? Number.parseInt(count.value, 10) || 0 : 0
         index.macros.push({
           name: macro.value.slice(1), args, mandatory: Math.max(0, args - (fallback ? 1 : 0)),
@@ -211,89 +214,89 @@ export async function indexProject({
         // Labels and sections inside a definition are templates, not document content.
         if (body) command.lastIndex = body.end
       } else if (DOCUMENT_DEFINERS.has(name)) {
-        const macro = readCommandName(text, after)
-        const spec = macro && readGroup(text, macro.end)
+        const macro = readCommandName(groups, after)
+        const spec = macro && readGroup(groups, macro.end)
         if (!spec) continue
-        const body = readGroup(text, spec.end)
+        const body = readGroup(groups, spec.end)
         index.macros.push({
           name: macro.value.slice(1), ...documentArgs(spec.value), definition: body ? squash(body.value, 200) : '', ...at
         })
         if (body) command.lastIndex = body.end
       } else if (name === 'DeclareMathOperator') {
-        const macro = readCommandName(text, after)
-        const body = macro && readGroup(text, macro.end)
+        const macro = readCommandName(groups, after)
+        const body = macro && readGroup(groups, macro.end)
         if (macro) index.macros.push({ name: macro.value.slice(1), args: 0, mandatory: 0, definition: body ? squash(body.value, 200) : '', ...at })
       } else if (name === 'def' || name === 'gdef' || name === 'edef' || name === 'xdef') {
         const token = /^\s*\\([a-zA-Z@]+)([^{]*)\{/.exec(text.slice(after, after + 300))
         if (!token) continue
-        const body = readGroup(text, after + token[0].length - 1)
+        const body = readGroup(groups, after + token[0].length - 1)
         const args = (token[2].match(/#\d/g) ?? []).length
         index.macros.push({ name: token[1], args, mandatory: args, definition: body ? squash(body.value, 200) : '', ...at })
         if (body) command.lastIndex = body.end
       } else if (ENV_DEFINERS.has(name)) {
-        const env = readGroup(text, after)
+        const env = readGroup(groups, after)
         if (!env) continue
-        const count = readOptional(text, env.end)
-        const fallback = count && readOptional(text, count.end)
+        const count = readOptional(groups, env.end)
+        const fallback = count && readOptional(groups, count.end)
         const args = count ? Number.parseInt(count.value, 10) || 0 : 0
         index.environments.push({
           name: env.value.trim(), args, mandatory: Math.max(0, args - (fallback ? 1 : 0)),
           ...(fallback ? { optional: true } : {}), ...at
         })
       } else if (DOCUMENT_ENV_DEFINERS.has(name)) {
-        const env = readGroup(text, after)
-        const spec = env && readGroup(text, env.end)
+        const env = readGroup(groups, after)
+        const spec = env && readGroup(groups, env.end)
         if (spec) index.environments.push({ name: env.value.trim(), ...documentArgs(spec.value), ...at })
       } else if (name === 'newtheorem') {
-        const env = readGroup(text, after)
+        const env = readGroup(groups, after)
         if (env) index.environments.push({ name: env.value.trim(), args: 0, mandatory: 0, theorem: true, ...at })
       } else if (name === 'usepackage' || name === 'RequirePackage') {
-        const options = readOptional(text, after)
-        const names = readGroup(text, options ? options.end : after)
+        const options = readOptional(groups, after)
+        const names = readGroup(groups, options ? options.end : after)
         if (!names) continue
         for (const pkg of commaList(names.value)) {
           index.packages.push({ name: pkg, options: options ? squash(options.value) : '', ...at })
         }
       } else if (name === 'documentclass' && !index.documentClass) {
-        const options = readOptional(text, after)
-        const cls = readGroup(text, options ? options.end : after)
+        const options = readOptional(groups, after)
+        const cls = readGroup(groups, options ? options.end : after)
         if (cls) index.documentClass = { name: cls.value.trim(), options: options ? squash(options.value) : '', ...at }
       } else if (name === 'includegraphics') {
-        const options = readOptional(text, after)
-        const group = readGroup(text, options ? options.end : after)
+        const options = readOptional(groups, after)
+        const group = readGroup(groups, options ? options.end : after)
         if (!group) continue
         const graphic = { path: group.value.trim(), ...at }
         const found = await resolveGraphic(graphic.path, fileDir)
         if (found) graphic.resolved = relative(found)
         index.graphics.push(graphic)
       } else if (name === 'graphicspath') {
-        const group = readGroup(text, after)
+        const group = readGroup(groups, after)
         if (!group) continue
         for (const item of group.value.matchAll(/\{([^{}]*)\}/g)) {
           if (item[1].trim()) index.graphicsPaths.push(item[1].trim())
         }
       } else if (name === 'bibliography' || name === 'addbibresource' || name === 'addglobalbib') {
-        const options = readOptional(text, after)
-        const group = readGroup(text, options ? options.end : after)
+        const options = readOptional(groups, after)
+        const group = readGroup(groups, options ? options.end : after)
         if (!group) continue
         for (const item of commaList(group.value)) {
           bibRequests.push({ name: name === 'bibliography' && !/\.bib$/i.test(item) ? item + '.bib' : item, fileDir, ...at })
         }
       } else if (GLOSSARY_COMMANDS.has(name)) {
-        const options = readOptional(text, after)
-        const label = readGroup(text, options ? options.end : after)
+        const options = readOptional(groups, after)
+        const label = readGroup(groups, options ? options.end : after)
         if (!label) continue
         if (name === 'newglossaryentry' || name === 'longnewglossaryentry') {
-          const body = readGroup(text, label.end)
+          const body = readGroup(groups, label.end)
           const fields = body ? keyValues(body.value) : {}
-          const long = name === 'longnewglossaryentry' && body ? readGroup(text, body.end) : null
+          const long = name === 'longnewglossaryentry' && body ? readGroup(groups, body.end) : null
           index.glossary.push({
             name: label.value.trim(), text: fields.name ?? label.value.trim(),
             description: long ? squash(long.value) : fields.description ?? '', ...at
           })
         } else {
-          const short = readGroup(text, label.end)
-          const long = short && readGroup(text, short.end)
+          const short = readGroup(groups, label.end)
+          const long = short && readGroup(groups, short.end)
           index.glossary.push({
             name: label.value.trim(), text: short ? squash(short.value) : label.value.trim(),
             description: long ? squash(long.value) : '', acronym: true, ...at
@@ -304,15 +307,15 @@ export async function indexProject({
         let directories
         let nextBase = baseDir
         if (name === 'import' || name === 'subimport' || name.endsWith('from')) {
-          const dir = readGroup(text, after)
-          const file = dir && readGroup(text, dir.end)
+          const dir = readGroup(groups, after)
+          const file = dir && readGroup(groups, dir.end)
           if (!file) continue
           const from = name.startsWith('sub') ? fileDir : rootDir
           nextBase = path.resolve(from, dir.value.trim())
           target = file.value.trim()
           directories = [nextBase]
         } else {
-          const group = readGroup(text, after)
+          const group = readGroup(groups, after)
           if (group) target = group.value.trim()
           else if (name === 'input') {
             // Plain TeX syntax: \input chapter
@@ -346,6 +349,7 @@ export async function indexProject({
   await visit(rootPath, rootDir)
 
   const bibSeen = new Set()
+  let lookups = 0
   for (const request of bibRequests) {
     check()
     let found = null
@@ -353,7 +357,10 @@ export async function indexProject({
       found = await insideFile(worktree, path.resolve(directory, request.name))
       if (found) break
     }
-    if (!found && kpsewhich && BARE_NAME.test(request.name)) found = await lookUp(kpsewhich, request.name)
+    if (!found && kpsewhich && BARE_NAME.test(request.name) && lookups < MAX_LOOKUPS) {
+      lookups += 1
+      found = await lookUp(kpsewhich, request.name)
+    }
     const at = { file: request.file, line: request.line }
     if (!found) {
       index.missing.push({ path: request.name, ...at })
@@ -375,7 +382,8 @@ export async function indexProject({
     if (text === null) continue
     index.bibFiles.push(name)
     index.files.push({ path: name, kind: 'bib' })
-    index.bib.push(...parseBib(text, name))
+    // A large .bib can hold more entries than a spread call accepts as arguments.
+    for (const entry of parseBib(text, name)) index.bib.push(entry)
   }
 
   async function lookUp(program, name) {
@@ -386,7 +394,11 @@ export async function indexProject({
       .then(({ stdout }) => stdout.trim().split('\n')[0] || null, () => null)
     // kpsewhich may answer relative to its working folder.
     const absolute = result ? path.resolve(rootDir, result) : null
-    if (!signal?.aborted) kpsewhichAnswers.set(key, { time: Date.now(), result: absolute })
+    if (!signal?.aborted) {
+      const now = Date.now()
+      for (const [name, answer] of kpsewhichAnswers) if (now - answer.time >= KPSEWHICH_MS) kpsewhichAnswers.delete(name)
+      kpsewhichAnswers.set(key, { time: now, result: absolute })
+    }
     return absolute
   }
 

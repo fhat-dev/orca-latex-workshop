@@ -276,6 +276,16 @@ test('complete.index serves a cached, trimmed index for a review session', async
   await writeFile(path.join(root, 'paper/main.tex'), '\\documentclass{article}\n\\label{two}\n')
   Date.now = () => realNow() + 10_000
   assert.deepEqual((await handler({ key: 'k1' })).labels.map(({ name }) => name), ['two'])
+  // A missing input that appears is noticed before the periodic rescan, through its folder.
+  await writeFile(path.join(root, 'paper/main.tex'), '\\documentclass{article}\n\\label{two}\n\\input{chap}\n')
+  Date.now = () => realNow() + 15_000
+  assert.deepEqual((await handler({ key: 'k1' })).labels.map(({ name }) => name), ['two'])
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await writeFile(path.join(root, 'paper/chap.tex'), '\\label{chap}\n')
+  Date.now = () => realNow() + 20_000
+  const grown = await handler({ key: 'k1' })
+  assert.deepEqual(grown.labels.map(({ name }) => name), ['two', 'chap'])
+  assert.ok(grown.paths.includes('paper/chap.tex'))
   assert.equal(await handler({ key: 'missing' }), null)
   assert.deepEqual(await completionWorker(new Map(), { completeEnabled: false })({ key: 'k1' }), { enabled: false })
 })
@@ -492,7 +502,9 @@ test('kpsewhich gets only bare names, and its relative answers resolve from the 
       '\\documentclass{article}',
       `\\addbibresource{-expand-var=${outside}/secret.bib}`,
       '\\bibliography{../shared/refs}',
-      '\\addbibresource{lib.bib}'
+      '\\addbibresource{lib.bib}',
+      '\\addbibresource{texmf.cnf}',
+      '\\addbibresource{référence.bib}'
     ].join('\n'),
     'elsewhere/lib.bib': '@misc{lib, title={y}}\n'
   })
@@ -504,7 +516,7 @@ test('kpsewhich gets only bare names, and its relative answers resolve from the 
   const index = await indexProject({ root, rootFile: 'main.tex', kpsewhich: program })
   assert.deepEqual(index.bib.map(({ key }) => key), ['lib'])
   assert.deepEqual(index.bibFiles, ['elsewhere/lib.bib'])
-  assert.equal((await readFile(log, 'utf8')).trim(), 'lib.bib')
+  assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), ['lib.bib', 'référence.bib'])
 })
 
 test('readAux reads only regular files inside the main .aux folder', async (t) => {
@@ -572,4 +584,39 @@ test('oversized inputs are reported as missing', async (t) => {
   })
   const index = await indexProject({ root, rootFile: 'main.tex' })
   assert.deepEqual(index.missing, [{ path: 'huge.tex', file: 'main.tex', line: 2, reason: 'too large' }])
+})
+
+test('well-formed .aux files, many inputs, huge .bib files and many [ stay fast', async (t) => {
+  const timed = async (label, run) => {
+    const started = performance.now()
+    const result = await run()
+    const elapsed = performance.now() - started
+    assert.ok(elapsed < 1500, `${label} took ${Math.round(elapsed)} ms`)
+    if (process.env.INDEX_TIMING) console.log(label, Math.round(elapsed), 'ms')
+    return result
+  }
+  const aux = []
+  for (let i = 1; i <= 5000; i += 1) {
+    aux.push(`\\newlabel{eq:${i}}{{${i}}{${i}}{}{equation.${i}}{}}`, `\\newlabel{eq:${i}@cref}{{[equation][${i}][]${i}}{[1][${i}][]${i}}}`)
+    aux.push(`\\@writefile{toc}{\\contentsline {section}{\\numberline {${i}}Section ${i}}{${i}}{section.${i}}\\protected@file@percent }`)
+  }
+  const parsed = await timed('5000 labels in .aux', () => parseAux(aux.join('\n')))
+  assert.equal(parsed.labels.size, 5000)
+  assert.equal(parsed.contents.length, 5000)
+
+  const files = { 'main.tex': '\\documentclass{article}\n' }
+  for (let i = 0; i < 500; i += 1) {
+    files['main.tex'] += '%'.repeat(4000).replace(/^/, 'x\\label{p' + i + '} ') + `\n\\input{c${i}}\n`
+    files[`c${i}.tex`] = `\\label{c${i}}\n`
+  }
+  files['big.tex'] = '\\documentclass{article}\n\\bibliography{big}\n'
+  files['big.bib'] = Array.from({ length: 165_000 }, (_, i) => `@misc{k${i},}`).join('\n')
+  files['brackets.tex'] = '\\documentclass{article}\n' + '\\section['.repeat(Math.floor((4 * 1024 * 1024 - 100) / 9))
+  const root = await project(t, files)
+  const many = await timed('500 inputs', () => indexProject({ root, rootFile: 'main.tex' }))
+  assert.equal(many.labels.length, 1000)
+  const big = await timed('165000 bib entries', () => indexProject({ root, rootFile: 'big.tex', bibMaxBytes: 4 * 1024 * 1024 }))
+  assert.equal(big.bib.length, 165_000)
+  const brackets = await timed('4 MB of \\section[', () => indexProject({ root, rootFile: 'brackets.tex' }))
+  assert.deepEqual(brackets.missing, [])
 })

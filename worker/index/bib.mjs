@@ -1,6 +1,6 @@
 // A small, forgiving BibTeX parser: entries with key, type, fields and line. Handles @string
 // macros, `#` concatenation, braces and quotes; skips @comment and @preamble.
-import { closingBraces } from './tex.mjs'
+import { scanGroups } from './tex.mjs'
 
 const MONTHS = {
   jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
@@ -21,8 +21,9 @@ function skip(text, pos) {
   return pos
 }
 
-function readBraced(text, pos) {
-  const end = closingBraces(text)[pos]
+function readBraced(groups, pos) {
+  const { text } = groups
+  const end = groups.close[pos]
   return end < 0 ? null : { value: text.slice(pos + 1, end), end: end + 1 }
 }
 
@@ -31,8 +32,8 @@ function readBraced(text, pos) {
 // matches, so broken files stay close to linear.
 const MAX_QUOTED = 16 * 1024
 
-function readQuoted(text, pos) {
-  const close = closingBraces(text)
+function readQuoted(groups, pos) {
+  const { text, close } = groups
   for (let i = pos + 1, stop = Math.min(text.length, pos + MAX_QUOTED); i < stop; i += 1) {
     const char = text[i]
     if (char === '\\') i += 1
@@ -46,14 +47,15 @@ function readQuoted(text, pos) {
 }
 
 /** Reads `a # "b" # {c}` up to `,` or the closing delimiter. */
-function readValue(text, pos, strings) {
+function readValue(groups, pos, strings) {
+  const { text } = groups
   const parts = []
   for (;;) {
     pos = skip(text, pos)
     const char = text[pos]
     let part
-    if (char === '{') part = readBraced(text, pos)
-    else if (char === '"') part = readQuoted(text, pos)
+    if (char === '{') part = readBraced(groups, pos)
+    else if (char === '"') part = readQuoted(groups, pos)
     else {
       const word = /^[^\s,#{}()"=]+/.exec(text.slice(pos, pos + 200))
       if (!word) return null
@@ -81,6 +83,7 @@ export function parseBib(text, file) {
   const entries = []
   const strings = new Map()
   const lineOf = lineCounter(text)
+  const groups = scanGroups(text)
   let pos = 0
   for (;;) {
     const at = text.indexOf('@', pos)
@@ -94,14 +97,14 @@ export function parseBib(text, file) {
     const close = head[2] === '{' ? '}' : ')'
     let cursor = at + head[0].length
     if (type === 'comment' || type === 'preamble') {
-      const body = head[2] === '{' ? readBraced(text, at + head[0].length - 1) : null
+      const body = head[2] === '{' ? readBraced(groups, at + head[0].length - 1) : null
       pos = body ? body.end : cursor
       continue
     }
     if (type === 'string') {
       const match = /^\s*([^\s=,{}]+)\s*=/.exec(text.slice(cursor, cursor + 200))
       if (match) {
-        const value = readValue(text, cursor + match[0].length, strings)
+        const value = readValue(groups, cursor + match[0].length, strings)
         if (value) {
           strings.set(match[1].toLowerCase(), value.value)
           cursor = value.end
@@ -129,7 +132,7 @@ export function parseBib(text, file) {
       }
       const field = /^([^\s=,{}"#]+)\s*=/.exec(text.slice(cursor, cursor + 200))
       if (!field) break
-      const value = readValue(text, cursor + field[0].length, strings)
+      const value = readValue(groups, cursor + field[0].length, strings)
       if (!value) break
       entry.fields[field[1].toLowerCase()] = cleanBibValue(value.value)
       cursor = value.end

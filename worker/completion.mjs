@@ -20,11 +20,18 @@ const BIB_FIELDS = ['author', 'editor', 'title', 'year', 'date', 'journal', 'jou
 
 /** Files completion can offer for \input, \includegraphics and friends, relative to `root`. */
 export async function listProjectPaths(root) {
+  return (await scanProject(root)).paths
+}
+
+/** The offered files, and every folder looked at (absolute) so changes to them can be noticed. */
+async function scanProject(root) {
   const found = []
+  const dirs = []
   const queue = [{ dir: root, depth: 0 }]
   let visited = 0
   while (queue.length && found.length < MAX_PATHS && visited < MAX_ENTRIES) {
     const { dir, depth } = queue.shift()
+    dirs.push(dir)
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
@@ -39,7 +46,7 @@ export async function listProjectPaths(root) {
       }
     }
   }
-  return found
+  return { paths: found, dirs }
 }
 
 function words(value) {
@@ -101,18 +108,21 @@ export function registerCompletion(orca, { session, settings }) {
     const workspace = entry.workspace.path
     const aux = entry.latest?.synctex ? entry.latest.synctex.replace(/\.synctex\.gz$/, '.aux') : undefined
     const kb = Number.isSafeInteger(current.indexBibMaxSizeKb) ? current.indexBibMaxSizeKb : 2048
-    const [index, paths] = await Promise.all([
+    const [index, { paths, dirs }] = await Promise.all([
       indexProject({
         root: workspace, rootFile: entry.root, signal: entry.signal, auxFile: aux,
         kpsewhich: await kpsewhich(current), bibMaxBytes: kb * 1024
       }),
-      listProjectPaths(workspace)
+      scanProject(workspace)
     ])
-    const files = index.files.filter(({ path: file }) => !path.isAbsolute(file)).map(({ path: file }) => path.join(workspace, file))
+    const indexed = index.files.filter(({ path: file }) => !path.isAbsolute(file)).map(({ path: file }) => path.join(workspace, file))
+    // A folder's mtime changes when a file is created, removed or renamed in it, so watching the
+    // folders catches a missing \input that now exists and new files for path completion.
+    const files = [...new Set([...indexed, ...indexed.map((file) => path.dirname(file)), ...dirs])]
     return { payload: completionPayload(index, paths, current, entry.root), files, signature: await signature(files) }
   }
 
-  /** Size and modification time of each indexed file, to tell whether the index is still current. */
+  /** Size and modification time of each indexed file and folder, to tell whether the index is current. */
   async function signature(files) {
     const parts = await Promise.all(files.map((file) => stat(file).then((info) => `${info.size}:${info.mtimeMs}`, () => '-')))
     return parts.join('|')
