@@ -2,6 +2,7 @@
 // `complete(before, after, data, extra)` finds what the cursor is completing in the current line
 // and returns `{ from, to, options, filter }` with offsets relative to the start of `before`.
 // Options are plain objects; `snippet` marks a CodeMirror snippet template.
+import { CLASS_PACKAGES, ENVIRONMENTS, PACKAGE_IMPLIES } from './latex-data.js'
 
 const CITE = /\\([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
 const PATH = /\\(input|include|subfile|includeonly|includestandalone|includegraphics|includepdf|bibliography|addbibresource|addglobalbib)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
@@ -15,6 +16,7 @@ const EXTENSIONS = {
 // Commands that take a comma list, and those where TeX adds the extension itself.
 const LISTS = new Set(['includeonly', 'bibliography'])
 const DROP_EXTENSION = new Set(['input', 'include', 'subfile', 'includeonly', 'includestandalone', 'bibliography'])
+const ENVIRONMENT = /\\(begin|end)\s*\{([a-zA-Z*@]*)$/
 const REF = /\\([a-zA-Z]*ref|[cC]ref(?:range)?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 
 /** Labels defined in unsaved editor text, so a label typed a moment ago can be referenced. */
@@ -142,6 +144,68 @@ function pathOptions(data, command) {
   return options
 }
 
+/**
+ * A test for a data entry's package list: true when one of them is loaded. Without an index every
+ * entry is offered, since nothing is known about the document.
+ */
+export function packageFilter(data) {
+  if (!data?.packages) return () => true
+  const loaded = new Set()
+  const add = (name) => {
+    if (loaded.has(name)) return
+    loaded.add(name)
+    for (const implied of PACKAGE_IMPLIES[name] ?? []) add(implied)
+  }
+  for (const name of data.packages) add(name)
+  for (const name of CLASS_PACKAGES[data.documentClass] ?? []) add(name)
+  return (packages) => !packages || packages.split('|').some((name) => loaded.has(name))
+}
+
+/** The innermost environment opened before the cursor and not yet closed. */
+export function openEnvironment(text) {
+  const stack = []
+  const clean = text.replace(/(^|[^\\])%.*$/gm, '$1')
+  for (const match of clean.matchAll(/\\(begin|end)\s*\{([^{}]+)\}/g)) {
+    if (match[1] === 'begin') stack.push(match[2])
+    else {
+      const at = stack.lastIndexOf(match[2])
+      if (at >= 0) stack.length = at
+    }
+  }
+  return stack.at(-1) ?? null
+}
+
+function environmentOptions(data, command, closing, extra) {
+  const available = packageFilter(data)
+  const options = []
+  const seen = new Set()
+  const tail = closing ? '' : '}'
+  if (command === 'end') {
+    const open = openEnvironment(extra.textBefore?.() ?? '')
+    if (open) {
+      seen.add(open)
+      options.push({ label: open, type: 'type', detail: 'open', apply: open + tail, boost: 99 })
+    }
+  }
+  const add = (name, args, body, detail) => {
+    if (seen.has(name)) return
+    seen.add(name)
+    if (command === 'end') {
+      options.push({ label: name, type: 'type', detail, apply: name + tail })
+      return
+    }
+    options.push({
+      label: name, type: 'type', detail,
+      snippet: name + '}' + args + '\n\t' + (body || '${}') + '\n\\end{' + name + '}'
+    })
+  }
+  for (const env of data?.environments ?? []) add(env.name, '{${}}'.repeat(env.mandatory ?? 0), '', 'defined in project')
+  for (const [name, args, body, packages] of ENVIRONMENTS) {
+    if (available(packages)) add(name, args, body, packages?.split('|')[0])
+  }
+  return options
+}
+
 /** Splits a comma list argument: completion replaces only the item under the cursor. */
 function lastItem(argument, end) {
   const comma = argument.lastIndexOf(',')
@@ -157,6 +221,20 @@ export function complete(before, after, data, extra = {}) {
     const taken = new Set(cite[2].split(',').slice(0, -1).map((key) => key.trim()))
     // Every typed word must match the key or a configured field, so do our own filtering.
     return { from, to: before.length, options: citeOptions(data, query, taken), filter: false }
+  }
+  const environment = ENVIRONMENT.exec(before)
+  if (environment) {
+    const closing = after.startsWith('}')
+    // Editing the name of an existing \begin{…}: insert only the name.
+    if (environment[1] === 'begin' && after.slice(closing ? 1 : 0).trim()) {
+      const options = environmentOptions(data, 'end', true, {}).map(({ label, type, detail }) => ({ label, type, detail }))
+      return { from: before.length - environment[2].length, to: before.length, options }
+    }
+    return {
+      from: before.length - environment[2].length,
+      to: before.length + (closing ? 1 : 0),
+      options: environmentOptions(data, environment[1], false, extra)
+    }
   }
   const file = PATH.exec(before)
   if (file) {

@@ -92,6 +92,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - `\ref{`, `\eqref{`, `\cref{`, `\autoref{`, `\pageref{` and the other reference commands list the project's labels. After a successful build, each shows its number and page, such as `(2.1)` or `Figure 3`. Labels added to the open file appear before you save, marked **unsaved**.
 - `\cite{`, `\citep{`, `\parencite{`, `\textcite{` and the other citation commands list the entries of the document's `.bib` files, found as TeX finds them. Type any words from the key or from the fields in **Citation fields to search**, in any order: `knuth 1984` finds `knuth84`. After a comma, the next key is completed.
 - `\input{`, `\include{`, `\subfile{`, `\includegraphics{`, `\includepdf{`, `\bibliography{` and `\addbibresource{` list matching files in the worktree, relative to the main document's folder as TeX expects. Images in a `\graphicspath` folder are also offered without the folder.
+- `\begin{` lists environments, including those the project defines with `\newenvironment` or `\newtheorem`, and inserts the matching `\end` with tab stops for typical arguments. Environments from a package, such as `align` from `amsmath`, appear when the document loads it. `\end{` suggests the innermost open environment first.
 
 </details>
 

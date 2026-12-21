@@ -8,7 +8,7 @@ import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'
 import { registerCompletion } from '../worker/completion.mjs'
-import { complete, describeNumber, fold, relativePath, shortAuthors } from '../editor/features/completion-sources.js'
+import { complete, describeNumber, fold, openEnvironment, packageFilter, relativePath, shortAuthors } from '../editor/features/completion-sources.js'
 import { latexCompletion } from '../editor/features/completion.js'
 import { EditorState, StreamLanguage, stex } from '../editor/vendor/codemirror.mjs'
 
@@ -357,4 +357,33 @@ test('file completion lists project files relative to the main document', () => 
   assert.equal(complete('\\input{', '', data).options[0].detail, 'notes.tex')
   assert.equal(relativePath('.', 'a/b.tex'), 'a/b.tex')
   assert.equal(relativePath('a/b', 'a/c/d.tex'), '../c/d.tex')
+})
+
+test('environment completion inserts the matching \\end and respects loaded packages', () => {
+  const data = { packages: ['graphicx'], documentClass: 'article', environments: [{ name: 'note', mandatory: 1 }] }
+  const begin = complete('  \\begin{it', '}', data, {})
+  assert.equal(begin.from, '  \\begin{'.length)
+  assert.equal(begin.to, '  \\begin{it'.length + 1)
+  const byLabel = new Map(begin.options.map((option) => [option.label, option]))
+  assert.equal(byLabel.get('itemize').snippet, 'itemize}\n\t\\item ${}\n\\end{itemize}')
+  assert.equal(byLabel.get('note').snippet, 'note}{${}}\n\t${}\n\\end{note}')
+  assert.equal(byLabel.get('note').detail, 'defined in project')
+  assert.equal(byLabel.has('align'), false)
+  assert.equal(byLabel.has('frame'), false)
+  const beamer = complete('\\begin{', '', { packages: [], documentClass: 'beamer' }, {}).options.map(({ label }) => label)
+  assert.ok(beamer.includes('frame') && beamer.includes('align'))
+  assert.ok(complete('\\begin{', '', null, {}).options.some(({ label }) => label === 'align*'))
+  // Renaming an existing environment inserts only the name.
+  const rename = complete('\\begin{ite', '}[label]', data, {})
+  assert.equal(rename.to, '\\begin{ite'.length)
+  assert.equal(rename.options.find(({ label }) => label === 'itemize').snippet, undefined)
+
+  const text = '\\begin{document}\n\\begin{figure}\n% \\begin{table}\n\\begin{center}\\end{center}\n'
+  assert.equal(openEnvironment(text), 'figure')
+  const end = complete('\\end{', '}', data, { textBefore: () => text })
+  // The closing brace is replaced along with the name.
+  assert.deepEqual(end.options[0], { label: 'figure', type: 'type', detail: 'open', apply: 'figure}', boost: 99 })
+  assert.equal(end.to, '\\end{'.length + 1)
+  assert.equal(complete('\\end{', '', data, { textBefore: () => text }).options[0].apply, 'figure}')
+  assert.equal(packageFilter({ packages: ['pgfplots'] })('tikz'), true)
 })
