@@ -5,7 +5,7 @@
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
 import { EditorSelection, indentUnit } from '../vendor/codemirror.mjs'
-import { enclosingPairs, pairEnvironments } from './latex-structure.js'
+import { enclosingPairs, mathModeAt, pairEnvironments } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
 
@@ -203,3 +203,103 @@ export function wrapInEnvironment({ state, dispatch }) {
   }))
   return true
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fonts
+
+const SEARCH_LIMIT = 20_000
+const escaped = (text, index) => {
+  let count = 0
+  while (index - count - 1 >= 0 && text[index - count - 1] === '\\') count += 1
+  return count % 2 === 1
+}
+
+/** The index of the `}` matching the `{` at `open`, or -1. */
+export function matchingBrace(text, open) {
+  let depth = 0
+  const end = Math.min(text.length, open + SEARCH_LIMIT)
+  for (let index = open; index < end; index += 1) {
+    const ch = text[index]
+    if ((ch !== '{' && ch !== '}') || escaped(text, index)) continue
+    depth += ch === '{' ? 1 : -1
+    if (depth === 0) return index
+  }
+  return -1
+}
+
+/** The innermost `\name{…}` around `pos`: `{ from, to, argFrom, argTo }`, or null. */
+export function commandAround(text, name, pos) {
+  const needle = `\\${name}{`
+  let at = text.lastIndexOf(needle, pos - 1)
+  while (at !== -1 && pos - at <= SEARCH_LIMIT) {
+    const argFrom = at + needle.length
+    if (!escaped(text, at) && argFrom <= pos) {
+      const close = matchingBrace(text, argFrom - 1)
+      if (close >= pos) return { from: at, to: close + 1, argFrom, argTo: close }
+    }
+    at = at === 0 ? -1 : text.lastIndexOf(needle, at - 1)
+  }
+  return null
+}
+
+/**
+ * Toggle `\name{…}`, as LaTeX Workshop's font shortcuts do. A selection that is already
+ * `\name{…}` is unwrapped, any other selection is wrapped (and stays selected, so pressing the
+ * keys again undoes it). A cursor inside `\name{…}` unwraps it; elsewhere `\name{}` is inserted
+ * with the cursor inside. `math` replaces `text` where the selection starts in math mode.
+ */
+export function toggleFont(text, math = text) {
+  return ({ state, dispatch }) => {
+    if (state.readOnly) return false
+    const doc = state.doc.toString()
+    dispatch(state.update(state.changeByRange((range) => {
+      const name = mathModeAt(doc, range.from) ? math : text
+      const names = [...new Set([name, text, math])]
+      if (range.empty) {
+        for (const candidate of names) {
+          const around = commandAround(doc, candidate, range.head)
+          if (!around) continue
+          return {
+            changes: { from: around.from, to: around.to, insert: doc.slice(around.argFrom, around.argTo) },
+            range: EditorSelection.cursor(range.head - (around.argFrom - around.from))
+          }
+        }
+        const head = `\\${name}{`
+        return { changes: { from: range.from, insert: head + '}' }, range: EditorSelection.cursor(range.from + head.length) }
+      }
+      const selected = doc.slice(range.from, range.to)
+      for (const candidate of names) {
+        const head = `\\${candidate}{`
+        if (selected.startsWith(head) && matchingBrace(selected, head.length - 1) === selected.length - 1) {
+          const inner = selected.slice(head.length, -1)
+          return {
+            changes: { from: range.from, to: range.to, insert: inner },
+            range: EditorSelection.range(range.from, range.from + inner.length)
+          }
+        }
+      }
+      const head = `\\${name}{`
+      return {
+        changes: [{ from: range.from, insert: head }, { from: range.to, insert: '}' }],
+        range: EditorSelection.range(range.from, range.to + head.length + 1)
+      }
+    }), { scrollIntoView: true, userEvent: 'input' }))
+    return true
+  }
+}
+
+/** Second key → [text command, math command], following LaTeX Workshop's `Cmd/Ctrl+L` keys. */
+export const FONT_KEYS = Object.freeze({
+  b: ['textbf', 'mathbf'],
+  i: ['textit', 'mathit'],
+  u: ['underline', 'underline'],
+  e: ['emph', 'emph'],
+  r: ['textrm', 'mathrm'],
+  t: ['texttt', 'mathtt'],
+  s: ['textsl', 'mathsf'],
+  c: ['textsc', 'mathcal'],
+  n: ['textnormal', 'textnormal'],
+  6: ['textsuperscript', 'textsuperscript'],
+  '-': ['textsubscript', 'textsubscript'],
+  'Shift-b': ['mathbb', 'mathbb']
+})

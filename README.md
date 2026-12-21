@@ -95,8 +95,13 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 | `Cmd+L J` | Jump between a `\begin{…}` and its `\end{…}` (or `\[` and `\]`); elsewhere, to the enclosing `\begin` |
 | `Cmd+L W` | Wrap the selection in a command, `\{…}`, with the cursor where the name goes |
 | `Cmd+L Shift+W` | Wrap the selected lines in an environment; type the name once for both `\begin{}` and `\end{}`, then press Escape |
+| `Cmd+L B`, `I`, `U`, `E`, `R`, `T`, `S`, `C`, `N` | Toggle `\textbf`, `\textit`, `\underline`, `\emph`, `\textrm`, `\texttt`, `\textsl`, `\textsc`, `\textnormal` |
+| `Cmd+L 6`, `Cmd+L -` | Toggle `\textsuperscript`, `\textsubscript` |
+| `Cmd+L B`, `I`, `R`, `T`, `S`, `C` in math | Toggle `\mathbf`, `\mathit`, `\mathrm`, `\mathtt`, `\mathsf`, `\mathcal` |
+| `Cmd+L Shift+B` | Toggle `\mathbb` |
 
 - With **Continue lists on Enter** on, Enter at the end of an `\item` line adds the next `\item` (`\item[]` after a description item). Enter on an empty `\item` removes it, ending the list. An open completion list still takes Enter first.
+- Font keys wrap the selection, or unwrap it when it already is that command. With no selection they unwrap the command around the cursor, or insert an empty one. Inside `\text{…}` in math they use the text commands.
 - Turn **LaTeX editing shortcuts** off if another tool needs `Cmd+L` in the editor.
 
 </details>

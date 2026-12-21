@@ -157,3 +157,26 @@ test('wrap in an environment indents whole lines and leaves a cursor on both nam
   assert.equal(state.sliceDoc(), '\\begin{}\r\n  a\r\n  b\r\n\\end{}')
   assert.deepEqual(state.selection.ranges.map(({ head }) => state.sliceDoc(head - 1, head + 1)), ['{}', '{}'])
 })
+
+test('font keys wrap, unwrap and insert, choosing math commands in math', () => {
+  const bold = commands.toggleFont('textbf', 'mathbf')
+  assert.equal(run(bold, 'A «word» here'), 'A «\\textbf{word}» here')
+  assert.equal(run(bold, 'A «\\textbf{word}» here'), 'A «word» here')
+  assert.equal(run(bold, 'A \\textbf{wo|rd} here'), 'A wo|rd here')
+  assert.equal(run(bold, 'A \\textbf{a {b} c|} d'), 'A a {b} c| d')
+  assert.equal(run(bold, 'A | here'), 'A \\textbf{|} here')
+  assert.equal(run(bold, '$x = «y»$'), '$x = «\\mathbf{y}»$')
+  assert.equal(run(bold, '$\\mathbf{y|}$'), '$y|$')
+  assert.equal(run(bold, '\\[ \\text{«z»} \\]'), '\\[ \\text{«\\textbf{z}»} \\]')
+  assert.equal(run(bold, '«a» and «b»'), '«\\textbf{a}» and «\\textbf{b}»')
+  // A selection that only starts like the command is wrapped, not unwrapped.
+  assert.equal(run(bold, '«\\textbf{a} b}»'), '«\\textbf{\\textbf{a} b}}»')
+  assert.equal(run(commands.toggleFont('mathbb'), '$«R»$'), '$«\\mathbb{R}»$')
+})
+
+test('every font key has a binding', () => {
+  const keys = editingBindings(editSettings({})).map(({ key }) => key)
+  assert.equal(new Set(keys).size, keys.length, 'no key is bound twice')
+  assert.ok(keys.every((key) => key === 'Enter' || key.startsWith('Mod-l ')), 'plain Mod-l stays a chord prefix')
+  for (const key of ['Mod-l Mod-b', 'Mod-l b', 'Mod-l Mod--', 'Mod-l Mod-6', 'Mod-l Shift-Mod-b']) assert.ok(keys.includes(key), key)
+})

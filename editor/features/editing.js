@@ -42,7 +42,8 @@ export function editingBindings(settings, { context = () => ({}), notify = () =>
       ...chord('x', commands.closeEnvironment),
       ...chord('j', commands.jumpToPair),
       ...chord('w', commands.wrapInCommand),
-      ...chord('Shift-w', commands.wrapInEnvironment)
+      ...chord('Shift-w', commands.wrapInEnvironment),
+      ...Object.entries(commands.FONT_KEYS).flatMap(([key, [text, math]]) => chord(key, commands.toggleFont(text, math)))
     )
   }
   return bindings
