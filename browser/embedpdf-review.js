@@ -1,3 +1,6 @@
+import { followForwardSync, installInverseSync } from './pdf-synctex.js'
+import { applyPdfView, prepareView } from './pdf-view.js'
+
 const $ = (id) => document.getElementById(id)
 const viewerId = crypto.randomUUID()
 let viewer
@@ -136,6 +139,7 @@ async function show(revision) {
     const page = viewer.documents.getPageIndex(annotation.page, document.id) + 1
     compose({ revision, page, rect: reviewRect(annotation.rect) }, annotation.ref)
   })
+  prepareView({ previous: previous?.scope, scope, view: state.pdfView })
   if (viewpoint) scope.get('stage').goToPage(pageIndex, { viewpoint, behavior: 'instant' })
   if (previous) await viewer.documents.close(previous.id)
   drawn.clear()
@@ -504,10 +508,12 @@ async function refresh() {
     $('document').title = state.root
   }
   updateStatus()
+  applyPdfView($('embedpdf'), state.pdfView)
   if (state.latest && !pinned && !marking && !draft && !current?.scope.get('selection').hasSelection()) {
     await show(state.latest)
   }
   if (current) await drawComments()
+  await followForwardSync({ state, current, pinned, busy: marking || Boolean(draft), feedback })
   const key = JSON.stringify([state.comments, state.activeProposal, state.proposals, current?.revision])
   if (key !== threadsKey) {
     const eligible = new Set(eligibleComments(active()).map(({ id }) => id))
@@ -839,6 +845,10 @@ try {
     }],
     onReady(instance) {
       viewer = instance
+      installInverseSync($('embedpdf'), {
+        context: () => ({ viewer, current, trigger: state?.pdfSync?.inverseTrigger, busy: marking || Boolean(draft) }),
+        request, run, feedback
+      })
       void poll()
     }
   })

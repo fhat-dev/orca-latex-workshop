@@ -91,6 +91,14 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | .bib sort order | (none) | Sorts entries on save, such as `year-desc, key`; empty keeps the order |
 | .bib first fields | (none) | Fields to put first in each entry, such as `author, title, year` |
 | .bib format options | (none) | `indent=2` or `tab`, `align=true`, `case=lower`, `upper` or `keep`, `trailingComma=true`, `surround=braces`, `quotes` or `keep`, `duplicates=comment` |
+| Jump from PDF to source | Cmd-click or Ctrl-click | Opens the source line under a click in the browser PDF; can be Double-click or Off |
+| Show the cursor in the PDF after each build | Off | Scrolls the browser PDF to the editor's cursor after every successful build |
+| Mark the SyncTeX location in the PDF | On | Briefly highlights the lines **Show in PDF** found |
+| PDF colors | Original | **Invert in dark mode** follows the browser's appearance; **Always invert** ignores it |
+| PDF color filter | (none) | Tunes the inversion, for example `invert=90 brightness=110 sepia=10`; also `grayscale` and `hue` (degrees) |
+| PDF zoom, PDF scrolling, PDF spreads | Viewer default | How the browser PDF first opens |
+| Open PDF thumbnails | Off | Opens the thumbnails sidebar with the browser PDF |
+| External PDF viewer | (none) | A program **Show in PDF** also runs, such as Skim's `displayline` |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -145,6 +153,15 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Click the agent icon in the Lint heading to have an agent fix the warnings. It uses the same tab as build diagnosis, or asks you to choose an agent the first time. Unlike a diagnosis, the agent edits the source files in the current worktree: it fixes the clear cases, skips false positives and lists what it changed.
 - **Format .tex files on save** lists fixes to apply when you save a `.tex` file in Orca's editor (**Source**): `quotes` turns `"text"` into ``` ``text'' ```, `inline-math` turns `$x$` into `\(x\)`, `display-math` turns `$$x$$` into `\[x\]`, and `tex-fmt` runs [tex-fmt](https://github.com/WGUNDERWOOD/tex-fmt) when it is installed, with its settings from a `tex-fmt.toml` in your project. Comments, verbatim text, `\verb`, URLs, labels and file names are left alone, and a paragraph whose quotes or dollar signs do not pair up is not changed. Quotes are left alone when babel makes `"` a shorthand, as in German.
 - Turn on **Format .bib files on save** to tidy bibliography files when you save them in Orca's editor: one field per line, a two-space indent, lowercase entry types and field names, and values in braces. Comments, `@string`, `@preamble` and `@comment` are kept. The other `.bib` settings add sorting, a field order, aligned `=` signs, quotes instead of braces and `@comment` around repeated keys. A file that cannot be parsed is saved unchanged, and the reason is in the plugin log.
+<summary><strong>PDF viewing and source navigation</strong></summary>
+
+- Click **Show in PDF** (the target icon) in the LaTeX Review editor, or press Cmd+Option+J (Ctrl+Alt+J on Windows and Linux), to scroll the browser PDF to the cursor's line and highlight it for a moment. Turn on **Show the cursor in the PDF after each build** to do this after every successful build, from the LaTeX Review tab you used last. While text is selected in the browser PDF, it keeps the current PDF and waits; clear the selection to follow.
+- Cmd-click (Ctrl-click on Windows and Linux) on the browser PDF to open the source line under the pointer. Orca opens the file in the LaTeX Review editor with the cursor on that line. **Jump from PDF to source** can switch this to a double-click or turn it off. With a double-click, the word it selects is cleared after the jump; drag to select text for a comment.
+- Navigation uses the SyncTeX data of the latest PDF, or of the PDF you are looking at for a click. If the file changed since that build, Workshop finds the same line by its text, or says the line is approximate.
+- Only `.tex` files in the worktree open. Text from a class, a package or a file outside the worktree shows a message instead.
+- **PDF zoom**, **PDF scrolling**, **PDF spreads** and **Open PDF thumbnails** set how the browser PDF first opens. A rebuild keeps the zoom, position, layout, spreads and thumbnails you chose in the viewer.
+- To use another PDF viewer as well, set **External PDF viewer** to its command line, starting with the program's absolute path. **Show in PDF** runs it on a copy of the latest PDF (the same file each time, so the viewer can reload it) with `%PDF%`, `%TEX%`, `%LINE%` and `%PAGE%` replaced. For Skim: `/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%`. `%TEX%` is the file in the build snapshot, as SyncTeX knows it. Clicking in an external viewer does not jump back to Orca.
+- For reading in the dark, set **PDF colors** to **Invert in dark mode** or **Always invert**. Comment highlights keep their colors. Changes apply to an open browser review within a second.
 
 </details>
 
@@ -202,6 +219,7 @@ LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as yo
 - **Your external build command.** Only when you set **External build command**: it runs that program as you, on the build snapshot, with the same tool search path. Whatever it runs, such as `make` reading the project's Makefile, is outside Workshop's shell-escape guard.
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` and `lacheck` on your saved files and `checkcites` on the build output; they only read files. With `tex-fmt` in **Format .tex files on save**, it passes the text you save through `tex-fmt --stdin`. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
+- **External PDF viewer.** Only if you set one, **Show in PDF** runs that program with the arguments you gave, without a shell.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`. **Clean aux files** deletes untracked files matching **Auxiliary files to clean** in your worktree, only when you ask.
 - **Network.** The browser review page is served on a private loopback address (`127.0.0.1`) with a random per-session key. The plugin makes no other network connections and collects no analytics.

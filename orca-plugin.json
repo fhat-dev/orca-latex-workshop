@@ -364,6 +364,150 @@
         "default": "",
         "placeholder": "indent=2, align=true",
         "maxLength": 300
+      },
+      {
+        "key": "synctexInverseTrigger",
+        "title": "Jump from PDF to source",
+        "description": "How a click in the browser PDF opens its source line in the LaTeX Review editor, using SyncTeX.",
+        "type": "string",
+        "enum": [
+          "modClick",
+          "doubleClick",
+          "off"
+        ],
+        "enumLabels": [
+          "Cmd-click or Ctrl-click",
+          "Double-click",
+          "Off"
+        ],
+        "default": "modClick"
+      },
+      {
+        "key": "synctexAfterBuild",
+        "title": "Show the cursor in the PDF after each build",
+        "description": "After a successful build, scroll the browser PDF to the line under the cursor in the LaTeX Review editor, as Show in PDF does.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "synctexIndicator",
+        "title": "Mark the SyncTeX location in the PDF",
+        "description": "Briefly highlight the lines Show in PDF found. When off, the PDF only scrolls.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "pdfInvertMode",
+        "title": "PDF colors",
+        "description": "Invert the browser PDF's pages for reading in the dark. Comment highlights keep their colors.",
+        "type": "string",
+        "enum": [
+          "never",
+          "auto",
+          "always"
+        ],
+        "enumLabels": [
+          "Original",
+          "Invert in dark mode",
+          "Always invert"
+        ],
+        "default": "never"
+      },
+      {
+        "key": "pdfFilter",
+        "title": "PDF color filter",
+        "description": "Used when PDF colors inverts the pages. Space-separated percentages: invert (default 100), brightness (100, up to 200), grayscale (0), sepia (0), and hue in degrees (0).",
+        "type": "string",
+        "default": "",
+        "placeholder": "invert=90 brightness=110 sepia=10",
+        "maxLength": 200
+      },
+      {
+        "key": "pdfZoom",
+        "title": "PDF zoom",
+        "description": "The zoom when the browser PDF first opens. Rebuilds keep the zoom you chose.",
+        "type": "string",
+        "enum": [
+          "default",
+          "automatic",
+          "fit-width",
+          "fit-page",
+          "50",
+          "75",
+          "100",
+          "125",
+          "150",
+          "200"
+        ],
+        "enumLabels": [
+          "Viewer default",
+          "Automatic",
+          "Fit width",
+          "Fit page",
+          "50%",
+          "75%",
+          "100%",
+          "125%",
+          "150%",
+          "200%"
+        ],
+        "default": "default"
+      },
+      {
+        "key": "pdfScrollMode",
+        "title": "PDF scrolling",
+        "description": "How the browser PDF's pages are laid out when it first opens. Rebuilds keep the layout you chose.",
+        "type": "string",
+        "enum": [
+          "default",
+          "vertical",
+          "horizontal",
+          "wrapped",
+          "page"
+        ],
+        "enumLabels": [
+          "Viewer default",
+          "Vertical",
+          "Horizontal",
+          "Wrapped",
+          "One page at a time"
+        ],
+        "default": "default"
+      },
+      {
+        "key": "pdfSpreadMode",
+        "title": "PDF spreads",
+        "description": "Show pages side by side when the browser PDF first opens. Odd starts spreads on odd pages, as in a printed book.",
+        "type": "string",
+        "enum": [
+          "default",
+          "none",
+          "odd",
+          "even"
+        ],
+        "enumLabels": [
+          "Viewer default",
+          "Single pages",
+          "Odd spreads",
+          "Even spreads"
+        ],
+        "default": "default"
+      },
+      {
+        "key": "pdfSidebar",
+        "title": "Open PDF thumbnails",
+        "description": "Open the thumbnails sidebar when the browser PDF first opens.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "pdfExternalViewer",
+        "title": "External PDF viewer",
+        "description": "Optional. Show in PDF also runs this program, without a shell, on a copy of the latest PDF. Start with its absolute path; %PDF%, %TEX%, %LINE% and %PAGE% are replaced. For Skim: /Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%",
+        "type": "string",
+        "default": "",
+        "placeholder": "/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%",
+        "maxLength": 1000
       }
     ],
     "customEditors": [

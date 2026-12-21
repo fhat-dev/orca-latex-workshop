@@ -6,6 +6,7 @@ import { latexCompletion } from './features/completion.js'
 import { setupBuildControls } from './features/build-controls.js'
 import { issueLabel, openableLocation, renderLog as renderRawLog } from './features/log-view.js'
 import { renderLint } from './features/lint-log.js'
+import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKeymap } from './features/synctex.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -144,6 +145,7 @@ function renderBuild(state) {
   buildControls.render(state.status)
   showBuildStatus(state.stopped && state.status === 'failed' ? 'stopped' : state.status, state.durationMs)
   if (buildNumber !== state.buildNumber && state.buildNumber) {
+    if (buildNumber && state.completedStatus === 'ready') void showInPdf(true)
     buildNumber = state.buildNumber
     renderLog(state)
   }
@@ -239,6 +241,31 @@ diagnosisForm.addEventListener('submit', (event) => {
 $('cancel-diagnosis').addEventListener('click', () => diagnosisPicker.close())
 diagnosisPicker.addEventListener('close', () => diagnose.focus())
 
+const focusTracker = createFocusTracker((name, input) => orca.plugin.request(name, input), () => entry?.key)
+
+async function showInPdf(auto = false) {
+  const button = $('show-in-pdf')
+  if (!entry || !sourceFile || !sourceView) {
+    if (!auto) feedback.textContent = 'Workshop cannot tell which file of the document this is.'
+    return
+  }
+  try {
+    const result = await forwardSync((name, input) => orca.plugin.request(name, input), {
+      key: entry.key, file: sourceFile, line: cursorLine(sourceView), auto, tab: focusTracker.tab
+    })
+    if (result.skipped) return
+    const message = describeForward(result)
+    feedback.textContent = message
+    button.dataset.page = String(result.page)
+    button.title = `Show in PDF (page ${result.page})`
+    if (message) setTimeout(() => { if (feedback.textContent === message) feedback.textContent = '' }, 4000)
+  } catch (error) {
+    if (!auto) feedback.textContent = error.message
+  }
+}
+
+$('show-in-pdf').addEventListener('click', () => void showInPdf())
+
 async function prepareReview() {
   entry = await orca.plugin.request('review.prepare', { workspaceId, root })
   buildNumber = null
@@ -246,6 +273,8 @@ async function prepareReview() {
   if (diagnosisPicker.open) diagnosisPicker.close()
   compile.disabled = false
   openBrowser.disabled = opening
+  $('show-in-pdf').disabled = !sourceFile
+  if (document.hasFocus()) focusTracker.report()
 }
 
 async function updateBuild(force = false) {
@@ -360,7 +389,7 @@ async function startEditor() {
     state: EditorState.create({
       doc: doc.value,
       extensions: [
-        basicSetup, StreamLanguage.define(stex), indentUnit.of('  '), EditorView.lineWrapping,
+        synctexKeymap(() => void showInPdf()), basicSetup, StreamLanguage.define(stex), indentUnit.of('  '), EditorView.lineWrapping,
         separatorSlot.of(EditorState.lineSeparator.of(separator)), themeSlot.of(theme()),
         EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
