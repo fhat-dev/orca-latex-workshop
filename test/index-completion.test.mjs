@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { parseAux } from '../worker/index/aux.mjs'
+import { parseBib } from '../worker/index/bib.mjs'
+import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
+import { documentArgs, indexProject } from '../worker/project-index.mjs'
+
+async function project(t, files) {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-index-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(directory, name)), { recursive: true })
+    await writeFile(path.join(directory, name), content)
+  }
+  return directory
+}
+
+test('cleanTex removes comments and verbatim content but keeps line numbers', () => {
+  const source = [
+    'a % comment \\label{no}',
+    '50\\% kept \\label{yes}',
+    '\\\\% after a line break',
+    '\\begin{verbatim}',
+    '\\label{hidden}',
+    '\\end{verbatim} \\label{after}',
+    '\\verb|\\label{inline}| % \\begin{verbatim}',
+    '\\label{last}'
+  ].join('\r\n')
+  const clean = cleanTex(source)
+  const lines = clean.split('\n')
+  assert.equal(lines.length, 8)
+  assert.equal(lines[0], 'a ')
+  assert.match(lines[1], /\\label\{yes\}/)
+  assert.equal(lines[2], '\\\\')
+  assert.equal(lines[4], '')
+  assert.match(lines[5], /\\end\{verbatim\} \\label\{after\}/)
+  assert.doesNotMatch(lines[6], /inline/)
+  assert.match(lines[7], /\\label\{last\}/)
+})
+
+test('argument readers balance braces and brackets', () => {
+  assert.deepEqual(readGroup('  {a{b}\\}c} rest', 0), { value: 'a{b}\\}c', end: 11 })
+  assert.equal(readGroup('x{a}', 0), null)
+  assert.deepEqual(readOptional('[a={x]y}, b]{c}', 0), { value: 'a={x]y}, b', end: 12 })
+  assert.deepEqual(documentArgs('s m O{default} m'), { args: 4, mandatory: 2, optional: true })
+  assert.deepEqual(documentArgs('m m'), { args: 2, mandatory: 2 })
+})
+
+test('parseBib reads entries, strings, concatenation and skips comments', () => {
+  const entries = parseBib([
+    '@string{ acm = "ACM Press" }',
+    '@comment{ @article{ignored, title={x}} }',
+    '@Article{knuth84,',
+    '  author = {Donald E. Knuth},',
+    '  title = "{Literate} Programming",',
+    '  publisher = acm # { New York},',
+    '  year = 1984, month = jan,',
+    '}',
+    '@book(lamport, title = {\\LaTeX{}: A Document', '   Preparation System}, year={1994})',
+    '@misc{broken'
+  ].join('\n'), 'refs.bib')
+  assert.equal(entries.length, 2)
+  assert.deepEqual(entries[0], {
+    key: 'knuth84', type: 'article', file: 'refs.bib', line: 3,
+    fields: { author: 'Donald E. Knuth', title: 'Literate Programming', publisher: 'ACM Press New York', year: '1984', month: 'January' }
+  })
+  assert.equal(entries[1].key, 'lamport')
+  assert.equal(entries[1].line, 9)
+  assert.equal(entries[1].fields.title, '\\LaTeX: A Document Preparation System')
+})
+
+test('parseAux reads label numbers, hyperref types and contents lines', () => {
+  const aux = parseAux([
+    '\\relax',
+    '\\newlabel{sec:intro}{{1}{1}{Introduction}{section.1}{}}',
+    '\\newlabel{sec:intro@cref}{{[section][1][]1}{[1][1][]1}}',
+    '\\newlabel{eq:main}{{2.1}{3}}',
+    '\\@writefile{toc}{\\contentsline {section}{\\numberline {1}Introduction}{1}{section.1}\\protected@file@percent }',
+    '\\@writefile{lof}{\\contentsline {figure}{\\numberline {1}{\\ignorespaces A plot}}{2}}',
+    '\\@input{chapters/one.aux}'
+  ].join('\n'))
+  assert.deepEqual(aux.labels.get('sec:intro'), { number: '1', page: '1', type: 'section' })
+  assert.deepEqual(aux.labels.get('eq:main'), { number: '2.1', page: '3' })
+  assert.equal(aux.labels.has('sec:intro@cref'), false)
+  assert.deepEqual(aux.contents.map(({ list, type, number }) => [list, type, number]), [['toc', 'section', '1'], ['lof', 'figure', '1']])
+  assert.deepEqual(aux.inputs, ['chapters/one.aux'])
+})
+
+test('indexProject follows inputs and collects the project index', async (t) => {
+  const root = await project(t, {
+    'main.tex': [
+      '\\documentclass[11pt]{article}',
+      '\\usepackage[utf8]{inputenc}',
+      '\\usepackage{amsmath, graphicx}',
+      '\\graphicspath{{figs/}}',
+      '\\newcommand{\\R}{\\mathbb{R}}',
+      '\\newcommand\\pair[2][x]{(#1,#2)\\label{template#1}}',
+      '\\DeclareMathOperator{\\argmax}{arg\\,max}',
+      '\\NewDocumentCommand{\\norm}{s m}{\\lVert #2\\rVert}',
+      '\\newenvironment{note}[1]{\\par #1}{\\par}',
+      '\\newtheorem{theorem}{Theorem}',
+      '\\newglossaryentry{tex}{name={TeX}, description={A typesetting system}}',
+      '\\newacronym{gpu}{GPU}{graphics processing unit}',
+      '\\begin{document}',
+      '\\section[Intro]{Introduction to \\TeX}\\label{sec:intro}',
+      '% \\input{ignored}',
+      '\\input{chapters/one}',
+      '\\input chapters/two',
+      '\\import{parts/}{three}',
+      '\\include{missing}',
+      '\\begin{figure}',
+      '  \\includegraphics[width=3cm]{plot}',
+      '  \\caption{A \\emph{plot}}\\label{fig:plot}',
+      '\\end{figure}',
+      '\\bibliography{refs,absent}',
+      '\\end{document}'
+    ].join('\n'),
+    'chapters/one.tex': '\\section*{Unnumbered}\n\\begin{equation}\\label{eq:one}x\\end{equation}\n\\input{chapters/one}\n',
+    'chapters/two.tex': '\\subsection{Two}\\label{sec:two}\n',
+    'parts/three.tex': '\\input{four}\n',
+    'parts/four.tex': '\\label{four}\n',
+    'figs/plot.pdf': '%PDF',
+    'refs.bib': '@book{knuth, title={The TeXbook}, author={Knuth}, year={1984}}\n'
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(index.files.map(({ path, kind }) => [path, kind]), [
+    ['main.tex', 'tex'], ['chapters/one.tex', 'tex'], ['chapters/two.tex', 'tex'],
+    ['parts/three.tex', 'tex'], ['parts/four.tex', 'tex'], ['refs.bib', 'bib']
+  ])
+  assert.deepEqual(index.labels.map(({ name, file, line }) => [name, file, line]), [
+    ['sec:intro', 'main.tex', 14], ['eq:one', 'chapters/one.tex', 2], ['sec:two', 'chapters/two.tex', 1],
+    ['four', 'parts/four.tex', 1], ['fig:plot', 'main.tex', 22]
+  ])
+  assert.equal(index.labels[0].context, '\\section[Intro]{Introduction to \\TeX}\\label{sec:intro}')
+  assert.deepEqual(index.macros.map(({ name, args, mandatory }) => [name, args, mandatory]), [
+    ['R', 0, 0], ['pair', 2, 1], ['argmax', 0, 0], ['norm', 2, 1]
+  ])
+  assert.equal(index.macros[0].definition, '\\mathbb{R}')
+  assert.deepEqual(index.packages.map(({ name, options }) => [name, options]), [['inputenc', 'utf8'], ['amsmath', ''], ['graphicx', '']])
+  assert.deepEqual(index.documentClass, { name: 'article', options: '11pt', file: 'main.tex', line: 1 })
+  assert.deepEqual(index.environments.map(({ name }) => name), ['note', 'theorem'])
+  assert.deepEqual(index.sections.map(({ level, title, starred, short }) => [level, title, starred, short]), [
+    [2, 'Introduction to \\TeX', undefined, 'Intro'], [2, 'Unnumbered', true, undefined], [3, 'Two', undefined, undefined]
+  ])
+  assert.deepEqual(index.floats, [{ kind: 'figure', caption: 'A \\emph{plot}', label: 'fig:plot', file: 'main.tex', line: 20 }])
+  assert.deepEqual(index.graphics, [{ path: 'plot', file: 'main.tex', line: 21, resolved: 'figs/plot.pdf' }])
+  assert.deepEqual(index.graphicsPaths, ['figs/'])
+  assert.deepEqual(index.glossary.map(({ name, text, description }) => [name, text, description]), [
+    ['tex', 'TeX', 'A typesetting system'], ['gpu', 'GPU', 'graphics processing unit']
+  ])
+  assert.deepEqual(index.bib.map(({ key, file, line }) => [key, file, line]), [['knuth', 'refs.bib', 1]])
+  assert.deepEqual(index.missing.map(({ path, line }) => [path, line]), [['missing', 19], ['absent.bib', 24]])
+})
+
+test('indexProject adds numbers from the build aux, including chapter aux files', async (t) => {
+  const root = await project(t, {
+    'main.tex': [
+      '\\documentclass{book}',
+      '\\begin{document}',
+      '\\chapter{Start}\\label{ch:start}',
+      '\\section{Methods \\& data}',
+      '\\section{\\Name{} results}',
+      '\\begin{table}\\caption{Scores}\\end{table}',
+      '\\end{document}'
+    ].join('\n'),
+    'out/main.aux': [
+      '\\newlabel{ch:start}{{1}{1}{Start}{chapter.1}{}}',
+      '\\@writefile{toc}{\\contentsline {chapter}{\\numberline {1}Start}{1}{chapter.1}}',
+      '\\@input{part.aux}'
+    ].join('\n'),
+    'out/part.aux': [
+      '\\@writefile{toc}{\\contentsline {section}{\\numberline {1.1}Methods \\& data}{1}}',
+      '\\@writefile{toc}{\\contentsline {section}{\\numberline {1.2}Ada results}{2}}',
+      '\\@writefile{lot}{\\contentsline {table}{\\numberline {1.1}{\\ignorespaces Scores}}{2}}'
+    ].join('\n')
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex', auxFile: path.join(root, 'out', 'main.aux') })
+  assert.deepEqual(index.labels.map(({ name, number, type }) => [name, number, type]), [['ch:start', '1', 'chapter']])
+  assert.deepEqual(index.sections.map(({ number }) => number), ['1', '1.1', '1.2'])
+  assert.equal(index.floats[0].number, '1.1')
+})
+
+test('indexProject keeps inputs inside the worktree and honours limits and cancellation', async (t) => {
+  const outside = await project(t, { 'secret.tex': '\\label{secret}\n', 'other.bib': '@misc{b, title={y}}\n' })
+  const root = await project(t, {
+    'main.tex': '\\documentclass{article}\n\\input{../' + path.basename(outside) + '/secret}\n\\input{link}\n\\bibliography{big,other}\n',
+    'big.bib': '@misc{a, title={x}}\n' + ' '.repeat(4096)
+  })
+  await symlink(path.join(outside, 'secret.tex'), path.join(root, 'link.tex'))
+  await symlink(path.join(outside, 'other.bib'), path.join(root, 'other.bib'))
+  const index = await indexProject({ root, rootFile: 'main.tex', bibMaxBytes: 1024 })
+  assert.deepEqual(index.labels, [])
+  assert.deepEqual(index.bib, [])
+  assert.deepEqual(index.missing.map(({ path: file, reason }) => [path.basename(file), reason]), [
+    ['secret', undefined], ['link', undefined], ['big.bib', 'too large'], ['other.bib', undefined]
+  ])
+  await assert.rejects(indexProject({ root, rootFile: '../x.tex' }), /inside this worktree/)
+  const controller = new AbortController()
+  controller.abort(new Error('stop'))
+  await assert.rejects(indexProject({ root, rootFile: 'main.tex', signal: controller.signal }), /stop/)
+})
