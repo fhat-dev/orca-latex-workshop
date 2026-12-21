@@ -40,6 +40,8 @@ export function installInverseSync(target, { context, request, run, feedback }) 
     void run(async () => {
       const result = await (await request('synctex-inverse', { revision: current.revision, ...point })).json()
       const { file, line } = result.source
+      // A double-click selects a word, and a selection holds back the next live PDF.
+      if (event.type === 'dblclick') current.scope.get('selection').clear()
       feedback(result.approximate
         ? `Opened ${file} near line ${line}. The file changed since this PDF was built.`
         : `Opened ${file}:${line}`)
@@ -52,7 +54,15 @@ export function installInverseSync(target, { context, request, run, feedback }) 
 const STALE_MS = 10_000
 const INDICATOR_MS = 2500
 let seenTarget
+let waitingTarget
 let indicator = null
+
+/** Forgets what was followed; for tests. */
+export function resetForwardSync() {
+  seenTarget = undefined
+  waitingTarget = undefined
+  indicator = null
+}
 
 /** The smallest rect holding every box, in EmbedPDF's `{ x, y, width, height }`. */
 export function unionRect(boxes) {
@@ -102,6 +112,11 @@ export async function followForwardSync({ state, current, pinned, busy, feedback
   // Wait for the live revision to load, unless the target is too old to matter.
   if (current?.revision !== target.revision) {
     if (stale) seenTarget = target.id
+    // The page does not load a new PDF while text is selected: say so once.
+    else if (waitingTarget !== target.id && current?.scope.get('selection').hasSelection()) {
+      waitingTarget = target.id
+      feedback('Clear the PDF selection to follow Show in PDF.')
+    }
     return
   }
   seenTarget = target.id

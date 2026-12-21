@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib'
 import { forwardSync, inverseSync, mapSnapshotLine, openExternalViewer, pdfFilterCss, pdfState, registerPdfSynctex, splitCommandLine } from '../worker/pdf-synctex.mjs'
 import { describeForward } from '../editor/features/synctex.js'
 import { pdfViewCss, prepareView, viewDefaults } from '../browser/pdf-view.js'
-import { clampToPage, unionRect } from '../browser/pdf-synctex.js'
+import { clampToPage, followForwardSync, resetForwardSync, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
 import { createSynctex } from '../worker/synctex.mjs'
 
@@ -150,7 +150,8 @@ test('forward SyncTeX stores a browser target for the latest PDF', async (t) => 
   const file = path.join('chapters', 'one.tex')
   await assert.rejects(forwardSync(session, { file, line: 2 }), /Compile the document first/)
   session.latest = revision
-  session.previews = new Map([['a', { expires: Date.now() + 1000 }], ['b', { expires: Date.now() - 1 }]])
+  // Fresh: polled within 3 s (entries expire 90 s after a poll). Stale: a tab closed a minute ago.
+  session.previews = new Map([['a', { expires: Date.now() + 89_000 }], ['b', { expires: Date.now() + 30_000 }], ['c', { expires: Date.now() - 1 }]])
 
   const result = await forwardSync(session, { file, line: 2 })
   assert.deepEqual(result, { page: 1, viewers: 1 })
@@ -295,7 +296,8 @@ test('an external viewer command runs without a shell on a stable PDF copy', asy
   session.settings = { pdfExternalViewer: path.join(directory, 'missing-viewer') + ' %PDF%' }
   assert.match((await forwardSync(session, { file, line: 2 }, fake)).external.error, /was not found/)
   assert.equal(describeForward({ page: 1, viewers: 0, external: { error: 'No viewer.' } }), 'No viewer.')
-  assert.equal(describeForward({ page: 1, viewers: 0, external: { opened: true } }), '')
+  assert.equal(describeForward({ page: 1, viewers: 0, external: { opened: true } }), 'Page 1')
+  assert.equal(describeForward({ page: 4, viewers: 1 }), 'Page 4')
   assert.equal(describeForward({ page: 3, viewers: 0 }), 'Page 3. Open in browser to see it.')
   assert.equal(describeForward({ skipped: true }), '')
 
@@ -310,4 +312,74 @@ test('an external viewer command runs without a shell on a stable PDF copy', asy
     if (!written) await delay(100)
   }
   assert.deepEqual(JSON.parse(written), ['7', 'x;2'])
+})
+
+test('the browser follows Show in PDF targets only when it can show them', async () => {
+  function page(revision, { selecting = false } = {}) {
+    const calls = []
+    const stage = {
+      reveal: (index, options) => calls.push(['reveal', index, options.rect]),
+      getPageBox: () => ({ width: 794, height: 1123, contentScale: 4 / 3, rotation: 0 })
+    }
+    const annotation = {
+      create: async (index, input) => { calls.push(['mark', index, input.subtype]); return { annotation: { ref: 'mark' } } },
+      delete: async (ref) => calls.push(['unmark', ref])
+    }
+    const selection = { hasSelection: () => selecting }
+    return { calls, current: { revision, scope: { get: (name) => ({ stage, annotation, selection })[name] } } }
+  }
+  const target = (id, revision, age = 0) => ({ id, revision, page: 2, boxes: [{ x: 72, y: 100, w: 200, h: 10 }], at: Date.now() - age })
+  const messages = []
+  const feedback = (message) => messages.push(message)
+  const follow = (state, current, options = {}) => followForwardSync({ state, current, pinned: false, busy: false, feedback, ...options })
+
+  // A target already old when the page loads is history, not a request.
+  resetForwardSync()
+  let view = page('r1')
+  await follow({ pdfSync: { target: target('old', 'r1', 60_000), indicator: true } }, view.current)
+  assert.deepEqual(view.calls, [])
+
+  // A fresh target on the shown revision scrolls and marks it.
+  await follow({ pdfSync: { target: target('t1', 'r1'), indicator: true } }, view.current)
+  assert.deepEqual(view.calls.map(([kind]) => kind), ['reveal', 'mark'])
+  assert.equal(view.calls[0][1], 1)
+  await follow({ pdfSync: { target: target('t1', 'r1'), indicator: true } }, view.current)
+  assert.equal(view.calls.length, 2, 'a target is followed once')
+
+  // Without the indicator it only scrolls (and clears the previous mark).
+  view = page('r1')
+  await follow({ pdfSync: { target: target('t2', 'r1'), indicator: false } }, view.current)
+  assert.deepEqual(view.calls.map(([kind]) => kind), ['reveal'])
+
+  // Pinned to an earlier PDF or drafting a comment: dropped with a message.
+  view = page('r1')
+  await follow({ pdfSync: { target: target('t3', 'r1'), indicator: true } }, view.current, { pinned: true })
+  await follow({ pdfSync: { target: target('t4', 'r1'), indicator: true } }, view.current, { busy: true })
+  assert.deepEqual(view.calls, [])
+  assert.match(messages.at(-2), /Back to live PDF/)
+  assert.match(messages.at(-1), /Finish or cancel the comment/)
+
+  // Waiting for the new revision: followed once it loads.
+  view = page('r1')
+  await follow({ pdfSync: { target: target('t5', 'r2'), indicator: true } }, view.current)
+  assert.deepEqual(view.calls, [])
+  view = page('r2')
+  await follow({ pdfSync: { target: target('t5', 'r2'), indicator: true } }, view.current)
+  assert.equal(view.calls[0][0], 'reveal')
+
+  // A selection holds the new revision back: say so once, then drop it when stale.
+  messages.length = 0
+  view = page('r2', { selecting: true })
+  await follow({ pdfSync: { target: target('t6', 'r3'), indicator: true } }, view.current)
+  await follow({ pdfSync: { target: target('t6', 'r3'), indicator: true } }, view.current)
+  assert.deepEqual(messages, ['Clear the PDF selection to follow Show in PDF.'])
+  await follow({ pdfSync: { target: target('t6', 'r3', 60_000), indicator: true } }, view.current)
+  view = page('r3')
+  await follow({ pdfSync: { target: target('t6', 'r3', 60_000), indicator: true } }, view.current)
+  assert.deepEqual(view.calls, [], 'a stale target is not followed later')
+
+  // No target at all.
+  await follow({ pdfSync: { target: null } }, view.current)
+  await follow({}, view.current)
+  assert.deepEqual(view.calls, [])
 })
