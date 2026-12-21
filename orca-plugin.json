@@ -103,6 +103,20 @@
         "maxLength": 500
       },
       {
+        "key": "lintCheckcites",
+        "title": "Check citations",
+        "description": "After each successful build, list bibliography entries that are never cited and citations missing from the bibliography, using checkcites.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "lintDuplicateLabels",
+        "title": "Report duplicate labels",
+        "description": "After each build, show every place a \\label name is defined more than once.",
+        "type": "boolean",
+        "default": false
+      },
+      {
         "key": "bibFormatOnSave",
         "title": "Format .bib files on save",
         "description": "When you save a .bib file in Orca's editor, put each field on its own line with a consistent indent, case and braces. Files that cannot be parsed are saved unchanged.",

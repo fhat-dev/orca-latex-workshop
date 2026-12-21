@@ -1,7 +1,10 @@
 // Lint for the main preview's builds. The linters that read source files start with the
 // build, on the saved files in the worktree; the ones that read build output run once the
 // build has finished. Lint never fails a build: each linter's problems become notes.
+import { indexProject } from '../project-index.mjs'
+import { runCheckcites } from './checkcites.mjs'
 import { runChktex } from './chktex.mjs'
+import { duplicateLabels } from './labels.mjs'
 import { extraBinDir } from './tools.mjs'
 
 const MAX_ISSUES = 500
@@ -9,7 +12,9 @@ const MAX_ISSUES = 500
 /** The linters a person turned on. All are off by default. */
 export function enabledLinters(settings = {}) {
   return {
-    chktex: settings.lintChktex === true
+    chktex: settings.lintChktex === true,
+    checkcites: settings.lintCheckcites === true,
+    labels: settings.lintDuplicateLabels === true
   }
 }
 
@@ -56,12 +61,20 @@ export function startLint(session) {
     extraDir: extraBinDir(settings),
     signal: session.signal
   }
+  let index
+  const projectIndex = () => (index ??= indexProject({ root: context.workspace, rootFile: context.rootFile, signal: context.signal }))
   const sources = Promise.all([
-    enabled.chktex && safely('ChkTeX', () => runChktex({ ...context, args: settings.lintChktexArgs ?? '' }))
+    enabled.chktex && safely('ChkTeX', () => runChktex({ ...context, args: settings.lintChktexArgs ?? '' })),
+    enabled.labels && safely('The label check', async () => duplicateLabels(await projectIndex()))
   ])
   return {
-    async finish() {
+    async finish(revision) {
       const parts = await sources
+      if (enabled.checkcites && revision) {
+        parts.push(await safely('checkcites', async () => runCheckcites({ ...context, revision, index: await projectIndex() })))
+      } else if (enabled.checkcites) {
+        parts.push({ issues: [], notes: ['Citations are checked after a successful build.'] })
+      }
       return combineLint(parts)
     }
   }

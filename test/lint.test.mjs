@@ -169,3 +169,93 @@ test('a preview build carries lint results in its build state', { timeout: 60_00
   await session.build()
   assert.equal(session.buildState().lint, null)
 })
+
+test('project index stub follows inputs, strips comments and verbatim, reads bib files', async (t) => {
+  const { indexProject, stripTex } = await import('../worker/project-index.mjs')
+  const { duplicateLabels } = await import('../worker/lint/labels.mjs')
+  const directory = await tempDir(t)
+  await mkdir(path.join(directory, 'paper', 'chapters'), { recursive: true })
+  await writeFile(path.join(directory, 'paper', 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{A}\\label{sec:a} % \\label{commented}',
+    '\\input{chapters/one}',
+    '\\include{chapters/two.tex}',
+    '\\input{main} % a cycle',
+    '\\begin{verbatim}',
+    '\\label{verbatim}',
+    '\\end{verbatim}',
+    '50\\% \\label{after-percent}',
+    '\\bibliography{refs,missing}',
+    '\\end{document}'
+  ].join('\n'))
+  await writeFile(path.join(directory, 'paper', 'chapters', 'one.tex'), 'One\n\\label{sec:a}\n')
+  await writeFile(path.join(directory, 'paper', 'chapters', 'two.tex'), '\\label{two}\n\\newcommand{\\mylabel}[1]{\\label{#1}}\n')
+  await writeFile(path.join(directory, 'paper', 'refs.bib'), '@comment{x}\n@article{knuth,\n title={T}}\n\n@book(other, title={U})\n')
+  const index = await indexProject({ root: directory, rootFile: 'paper/main.tex' })
+  assert.deepEqual(index.files, [
+    { path: 'paper/main.tex', kind: 'tex' },
+    { path: 'paper/chapters/one.tex', kind: 'tex' },
+    { path: 'paper/chapters/two.tex', kind: 'tex' },
+    { path: 'paper/refs.bib', kind: 'bib' }
+  ])
+  assert.deepEqual(index.labels.map(({ name, file, line }) => `${name}@${file}:${line}`),
+    ['sec:a@paper/main.tex:3', 'after-percent@paper/main.tex:10', 'sec:a@paper/chapters/one.tex:2', 'two@paper/chapters/two.tex:1'])
+  assert.deepEqual(index.bib.map(({ key, line }) => `${key}:${line}`), ['knuth:2', 'other:5'])
+  assert.equal(stripTex('a \\\\% c\nb'), 'a \\\\\nb')
+
+  const { issues } = duplicateLabels(index)
+  assert.equal(issues.length, 2)
+  assert.deepEqual(issues.map(({ file, line }) => `${file}:${line}`), ['paper/main.tex:3', 'paper/chapters/one.tex:2'])
+  assert.match(issues[0].message, /Label "sec:a" is defined 2 times; also at paper\/chapters\/one\.tex:2\./)
+
+  const lint = await startLint({ settings: { lintDuplicateLabels: true }, workspace: { path: directory }, root: 'paper/main.tex' }).finish(null)
+  assert.equal(lint.issues.length, 2)
+})
+
+test('checkcites report and citation places', async (t) => {
+  const { parseCheckcites, findCitations } = await import('../worker/lint/checkcites.mjs')
+  const report = [
+    'Report of unused references in your TeX document (that is, references',
+    'Unused references in your TeX document: 2',
+    '=> knuth, title={T}',
+    '=> unused',
+    'Report of undefined references in your TeX document (that is, references',
+    '=> missing',
+    '=> missing'
+  ].join('\n')
+  assert.deepEqual(parseCheckcites(report), { unused: ['knuth', 'unused'], undefined: ['missing'] })
+  const directory = await tempDir(t)
+  await writeFile(path.join(directory, 'a.tex'), '% \\cite{gone}\nText \\citep[p.~3][]{x, gone}\n\\textcite{y}\n')
+  const found = await findCitations(directory, { files: [{ path: 'a.tex', kind: 'tex' }] }, ['gone', 'y', 'nowhere'])
+  assert.deepEqual(Object.fromEntries(found), { gone: { file: 'a.tex', line: 2 }, y: { file: 'a.tex', line: 3 } })
+})
+
+test('checkcites runs after a successful build and finds unused and undefined keys', { timeout: 60_000 }, async (t) => {
+  const { detectTools } = await import('../worker/tools.mjs')
+  const { Session } = await import('../worker/session.mjs')
+  const { tools } = await detectTools()
+  if (!tools.pdflatex || !tools.bibtex || !(await findTool('checkcites', '')).path) return t.skip('pdfLaTeX, BibTeX and checkcites are required')
+  const directory = await tempDir(t)
+  const worktree = path.join(directory, 'worktree')
+  await mkdir(worktree)
+  await writeFile(path.join(worktree, 'main.tex'), [
+    '\\documentclass{article}', '\\begin{document}', 'See \\cite{knuth}.', 'And \\cite{missing}.',
+    '\\bibliographystyle{plain}', '\\bibliography{refs}', '\\end{document}', ''
+  ].join('\n'))
+  await writeFile(path.join(worktree, 'refs.bib'), '@book{knuth,\n  title = {T},\n  author = {K},\n  year = 1984\n}\n\n@book{unused,\n  title = {U},\n  author = {X},\n  year = 2000\n}\n')
+  const session = new Session({
+    workspace: { id: 'w', path: worktree }, root: 'main.tex', directory: path.join(directory, 'review'),
+    settings: { useLatexmk: false, lintCheckcites: true }
+  })
+  t.after(() => session.close())
+  await session.open({ build: false })
+  session.pending = { automatic: false, due: 0 }
+  await session.build()
+  const { lint } = session.buildState()
+  assert.deepEqual(lint.notes, [])
+  assert.deepEqual(lint.issues.map(({ file, line, message }) => `${file}:${line} ${message}`), [
+    'main.tex:4 Citation "missing" is not in the bibliography.',
+    'refs.bib:7 Reference "unused" is in the bibliography but never cited.'
+  ])
+})
