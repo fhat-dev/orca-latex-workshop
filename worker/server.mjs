@@ -7,6 +7,7 @@ import { acceptProposal, activeProposal, askUnanswered, advanceReview, cleanupPr
 import { inlinePreview } from './build.mjs'
 import { proposalComparison } from './proposal-comparison.mjs'
 import { reviewWorktrees } from './review-worktree.mjs'
+import { inverseSync, pdfState } from './pdf-synctex.mjs'
 
 const assets = new Map([
   ['embedpdf-review', ['embedpdf-review.html', 'text/html; charset=utf-8']],
@@ -14,7 +15,8 @@ const assets = new Map([
   ['embedpdf-review.css', ['embedpdf-review.css', 'text/css; charset=utf-8']],
   ['compare-pdfs', ['compare-pdfs.html', 'text/html; charset=utf-8']],
   ['compare-pdfs.js', ['compare-pdfs.js', 'text/javascript; charset=utf-8']],
-  ['compare-pdfs.css', ['compare-pdfs.css', 'text/css; charset=utf-8']]
+  ['compare-pdfs.css', ['compare-pdfs.css', 'text/css; charset=utf-8']],
+  ['pdf-synctex.js', ['pdf-synctex.js', 'text/javascript; charset=utf-8']]
 ])
 const sdkTypes = { js: 'text/javascript; charset=utf-8', wasm: 'application/wasm', json: 'application/json' }
 
@@ -93,7 +95,7 @@ export async function startServer(host, { openSource, review = reviewWorktrees()
       if (route === 'state') {
         session.trackPreview(searchParams.get('viewer'), searchParams.get('revision'))
         if (searchParams.has('viewer') && !session.watching) session.ensureBuild()
-        return json(response, 200, await session.state())
+        return json(response, 200, { ...await session.state(), ...pdfState(session) })
       }
       if (route === 'review-agents') return json(response, 200, await review.list(session.workspace))
       if (parts[0] === 'pdf' && parts.length === 2) {
@@ -137,6 +139,7 @@ export async function startServer(host, { openSource, review = reviewWorktrees()
       }
       return json(response, 202, { ok: true })
     }
+    if (route === 'synctex-inverse' && openSource) return json(response, 200, await inverseSync(session, input, openSource))
     if (route === 'comment-location') return json(response, 200, await session.locateComment(input.id))
     if (route === 'comment-source' && openSource) {
       const source = await session.commentSource(input.id, session.workspace.path)

@@ -64,6 +64,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| Jump from PDF to source | Cmd-click or Ctrl-click | Opens the source line under a click in the browser PDF; can be Double-click or Off |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -78,6 +79,15 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.
+
+</details>
+
+<details>
+<summary><strong>PDF and source navigation</strong></summary>
+
+- Cmd-click (Ctrl-click on Windows and Linux) on the browser PDF to open the source line under the pointer. Orca opens the file in the LaTeX Review editor with the cursor on that line. **Jump from PDF to source** can switch this to a double-click or turn it off.
+- Navigation uses the SyncTeX data of the PDF you are looking at. If the file changed since that build, Workshop finds the same line by its text, or says the line is approximate.
+- Only `.tex` files in the worktree open. Text from a class, a package or a file outside the worktree shows a message instead.
 
 </details>
 

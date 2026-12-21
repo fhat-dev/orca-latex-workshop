@@ -1,3 +1,5 @@
+import { installInverseSync } from './pdf-synctex.js'
+
 const $ = (id) => document.getElementById(id)
 const viewerId = crypto.randomUUID()
 let viewer
@@ -838,6 +840,10 @@ try {
     }],
     onReady(instance) {
       viewer = instance
+      installInverseSync($('embedpdf'), {
+        context: () => ({ viewer, current, trigger: state?.pdfSync?.inverseTrigger, busy: marking || Boolean(draft) }),
+        request, run, feedback
+      })
       void poll()
     }
   })

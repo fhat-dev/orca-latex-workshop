@@ -85,6 +85,15 @@
         "default": "",
         "placeholder": "/Library/TeX/texbin",
         "maxLength": 500
+      },
+      {
+        "key": "synctexInverseTrigger",
+        "title": "Jump from PDF to source",
+        "description": "How a click in the browser PDF opens its source line in the LaTeX Review editor, using SyncTeX.",
+        "type": "string",
+        "enum": ["modClick", "doubleClick", "off"],
+        "enumLabels": ["Cmd-click or Ctrl-click", "Double-click", "Off"],
+        "default": "modClick"
       }
     ],
     "customEditors": [
