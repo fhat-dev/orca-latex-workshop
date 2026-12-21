@@ -305,3 +305,25 @@ test('texdoc names are checked, its list parsed, and the best match opened', asy
   assert.match((await openDocumentation('amsmath', { find: async () => ({ path: null, dirs: [] }) })).message, /texdoc was not found/)
   await assert.rejects(openDocumentation('--version', { run, find }), /Enter a package name/)
 })
+
+import { insertionFor, MATH_SYMBOLS } from '../editor/features/math-symbols.js'
+
+test('math symbols are unique, labelled and insert at the right place', () => {
+  const commands = MATH_SYMBOLS.flatMap(([, symbols]) => symbols.map(([, command]) => command))
+  assert.equal(new Set(commands).size, commands.length, 'a command appears twice')
+  for (const [category, symbols] of MATH_SYMBOLS) {
+    assert.ok(category && symbols.length)
+    for (const [glyph, command] of symbols) {
+      assert.ok(glyph.trim(), command)
+      assert.match(command, /^[\\^_]/, command)
+      assert.ok(command.split('¦').length <= 2, command)
+    }
+  }
+  assert.deepEqual(insertionFor('\\alpha'), { text: '\\alpha', cursor: 6 })
+  assert.deepEqual(insertionFor('\\alpha', { next: 'x' }), { text: '\\alpha ', cursor: 7 })
+  assert.deepEqual(insertionFor('\\alpha', { next: '_' }), { text: '\\alpha', cursor: 6 })
+  assert.deepEqual(insertionFor('\\{', { next: 'x' }), { text: '\\{', cursor: 2 })
+  assert.deepEqual(insertionFor('\\frac{¦}{}'), { text: '\\frac{}{}', cursor: 6 })
+  assert.deepEqual(insertionFor('\\frac{¦}{}', { selected: 'a+b' }), { text: '\\frac{a+b}{}', cursor: 9 })
+  assert.deepEqual(insertionFor('\\left( ¦ \\right)'), { text: '\\left(  \\right)', cursor: 7 })
+})

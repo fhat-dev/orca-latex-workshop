@@ -2,6 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
+import { mountMathSymbols } from './features/math-symbols.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -359,6 +360,7 @@ async function startEditor() {
     })
   })
   sourceView = view
+  mountMathSymbols({ button: $('math-symbols'), before: $('editor'), getView: () => sourceView })
   orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
   doc.onReplace((text) => {
     // An accepted proposal can change only line endings. Adopt them, or the next keystroke
