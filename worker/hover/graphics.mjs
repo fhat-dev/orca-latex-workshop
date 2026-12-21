@@ -6,9 +6,10 @@ import { maskComments, skipGroup } from '../../editor/features/latex-scan.js'
 import { readSource, resolveInside } from './source.mjs'
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
-const CACHE_SIZE = 8
-// Data URLs of recently previewed images, keyed by path, size and modification time.
+const CACHE_CHARS = 12 * 1024 * 1024
+// Data URLs of recently previewed images by path; an entry is replaced when the file changes.
 const cache = new Map()
+let cachedChars = 0
 const EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.eps', '.svg', '.gif', '.webp', '.PDF', '.PNG', '.JPG', '.JPEG']
 const TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
 
@@ -79,15 +80,24 @@ export async function previewGraphic(session, { name, sourceFile, text }) {
     const extension = path.extname(file.path).toLowerCase()
     const type = TYPES[extension]
     if (type && file.size <= MAX_IMAGE_BYTES) {
-      const cacheKey = `${file.path}\0${file.size}\0${file.mtimeMs}`
-      let url = cache.get(cacheKey)
-      if (url === undefined) {
-        url = `data:${type};base64,${(await readFile(file.path)).toString('base64')}`
-        if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value)
-      } else {
-        cache.delete(cacheKey)
+      const version = `${file.size}:${file.mtimeMs}`
+      const cached = cache.get(file.path)
+      const url = cached?.version === version
+        ? cached.url
+        : `data:${type};base64,${(await readFile(file.path)).toString('base64')}`
+      // Look again after the read: another hover may have replaced the entry meanwhile.
+      const previous = cache.get(file.path)
+      if (previous) {
+        cache.delete(file.path)
+        cachedChars -= previous.url.length
       }
-      cache.set(cacheKey, url)
+      cache.set(file.path, { version, url })
+      cachedChars += url.length
+      for (const [key, entry] of cache) {
+        if (cachedChars <= CACHE_CHARS || key === file.path) break
+        cache.delete(key)
+        cachedChars -= entry.url.length
+      }
       return { name, found: true, file: relative, size: file.size, url }
     }
     const result = { name, found: true, file: relative, size: file.size }
