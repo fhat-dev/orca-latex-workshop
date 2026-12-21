@@ -5,7 +5,27 @@
 //   display-math:  $$x$$    → \[x\]
 // A paragraph whose quotes or dollar signs do not pair up cleanly is left as it is.
 
-const VERBATIM_ENVS = /^(?:verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted|comment|filecontents\*?|alltt)$/
+// Environments whose body is verbatim text or code in another language.
+const VERBATIM_ENVS = /^(?:verbatim|Verbatim|BVerbatim|LVerbatim|lstlisting|minted|comment|filecontents|alltt|luacode|pycode|pyblock|pyverbatim|pyconsole|pysub|sagesilent|sageblock|sagecommandline|sageexample|tcblisting|tcboutputlisting|asy|asydef|gnuplot|mplibcode|dot2tex|Rcode|juliacode|sverbatim|spverbatim|lstlistingblock)\*?$/
+
+/**
+ * Code environments the document defines itself: \lstnewenvironment, \newminted,
+ * \DefineVerbatimEnvironment, \newtcblisting and \NewDocumentEnvironment with a b argument.
+ * Only definitions in the saved file are seen.
+ */
+export function definedCodeEnvironments(text) {
+  const names = new Set()
+  const add = (name) => name?.trim() && names.add(name.trim())
+  for (const match of text.matchAll(/\\(?:lstnewenvironment|DefineVerbatimEnvironment|newtcblisting|renewtcblisting|NewTCBListing|RenewTCBListing|DeclareTCBListing|newverbatim)\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}/g)) add(match[1])
+  for (const match of text.matchAll(/\\newminted\s*(?:\[([^\]]*)\])?\s*\{([^}]+)\}/g)) {
+    if (match[1]) add(match[1])
+    else add(`${match[2].trim()}code`)
+  }
+  for (const match of text.matchAll(/\\(?:New|Renew|Provide|Declare)DocumentEnvironment\s*\{([^}]+)\}\s*\{([^}]*)\}/g)) {
+    if (/(?:^|[\s+!])b/.test(match[2])) add(match[1])
+  }
+  return names
+}
 const VERB_COMMANDS = new Set(['verb', 'lstinline', 'mintinline', 'Verb'])
 // Commands whose arguments are names, keys or paths, never prose.
 const NAME_COMMANDS = new Set([
@@ -22,6 +42,8 @@ const ACTIVE_QUOTES = /\\(?:usepackage|documentclass)\s*\[[^\]]*\b(?:n?german|au
 /** For each character, true when no fix may touch it. */
 export function protectedMask(text) {
   const mask = new Uint8Array(text.length)
+  const defined = definedCodeEnvironments(text)
+  const isCode = (name) => VERBATIM_ENVS.test(name) || defined.has(name) || defined.has(name.replace(/\*$/, ''))
   const protect = (from, to) => mask.fill(1, from, Math.min(to, text.length))
   const skipGroup = (at, open, close) => {
     let depth = 0
@@ -52,7 +74,7 @@ export function protectedMask(text) {
     const bare = name.replace(/\*$/, '')
     if (bare === 'begin') {
       const env = /^\s*\{([^}]*)\}/.exec(text.slice(end))
-      if (env && VERBATIM_ENVS.test(env[1])) {
+      if (env && isCode(env[1])) {
         const close = text.indexOf(`\\end{${env[1]}}`, end)
         end = close < 0 ? text.length : close + `\\end{${env[1]}}`.length
         protect(i, end)
@@ -93,7 +115,7 @@ export function protectedMask(text) {
 /** Paragraph ranges [from, to): text between blank lines. */
 function paragraphs(text) {
   const ranges = []
-  const pattern = /\n[ \t]*\n/g
+  const pattern = /\r?\n[ \t]*\r?\n/g
   let from = 0
   for (const match of text.matchAll(pattern)) {
     ranges.push([from, match.index])

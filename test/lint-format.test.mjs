@@ -237,3 +237,34 @@ test('an entry commented out with % stays commented out', () => {
   assert.equal(formatBibtex(input, bibFormatOptions({})),
     '% @article{old, title={Old}}\n%   author = {X}}\n\n@misc{new,\n  title = {New}\n}\n')
 })
+
+test('tex fixes leave code environments alone, including ones the file defines', async () => {
+  const { fixTex, texFixes, definedCodeEnvironments } = await import('../worker/format/tex-fixes.mjs')
+  const all = texFixes('quotes, inline-math, display-math')
+  const code = [
+    '\\begin{luacode*}\ntex.print("hello")\n\\end{luacode*}',
+    '\\begin{pycode}\nprint("hi $x$")\n\\end{pycode}',
+    '\\begin{tcblisting}{}\n"a" $b$\n\\end{tcblisting}'
+  ]
+  for (const body of code) assert.equal(fixTex(`${body}\nThen "q" $c$.`, all), `${body}\nThen \`\`q'' \\(c\\).`, body)
+  const defined = [
+    '\\lstnewenvironment{python}{}{}',
+    '\\newminted{ruby}{}',
+    '\\newminted[sh]{bash}{}',
+    '\\NewDocumentEnvironment{raw}{+b}{}{}',
+    '\\DefineVerbatimEnvironment{Code}{Verbatim}{}'
+  ].join('\n')
+  assert.deepEqual([...definedCodeEnvironments(defined)].sort(), ['Code', 'python', 'raw', 'rubycode', 'sh'])
+  for (const env of ['python', 'rubycode', 'sh', 'raw', 'Code']) {
+    const body = `\\begin{${env}}\nprint("x $y$")\n\\end{${env}}`
+    assert.equal(fixTex(`${defined}\n${body}`, all), `${defined}\n${body}`, env)
+  }
+  // A b-less document environment is ordinary text.
+  assert.equal(fixTex('\\NewDocumentEnvironment{note}{m}{}{}\n\\begin{note}{x} "a" \\end{note}', all), "\\NewDocumentEnvironment{note}{m}{}{}\n\\begin{note}{x} ``a'' \\end{note}")
+})
+
+test('tex fixes split CRLF text into paragraphs', async () => {
+  const { fixTex, texFixes } = await import('../worker/format/tex-fixes.mjs')
+  assert.equal(fixTex('a $x$ b\r\n\r\nc $y\r\n', texFixes('inline-math')), 'a \\(x\\) b\r\n\r\nc $y\r\n')
+  assert.equal(fixTex('a $x$ b\r\n \r\nc $y\r\n', texFixes('inline-math')), 'a \\(x\\) b\r\n \r\nc $y\r\n')
+})
