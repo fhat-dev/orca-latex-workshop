@@ -85,6 +85,20 @@
         "default": "",
         "placeholder": "/Library/TeX/texbin",
         "maxLength": 500
+      },
+      {
+        "key": "editShortcuts",
+        "title": "LaTeX editing shortcuts",
+        "description": "In the LaTeX Review editor, Cmd+L (Ctrl+L) chords insert items, toggle fonts and work with environments and sections.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "editItemOnEnter",
+        "title": "Continue lists on Enter",
+        "description": "In the LaTeX Review editor, Enter at the end of an \\item line starts a new \\item; on an empty \\item it ends the list.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "customEditors": [

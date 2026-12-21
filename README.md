@@ -64,6 +64,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| LaTeX editing shortcuts | On | `Cmd+L` (`Ctrl+L`) chords in the LaTeX Review editor; see **Editing shortcuts** below |
+| Continue lists on Enter | Off | Enter at the end of an `\item` line starts a new `\item`; on an empty `\item` it ends the list |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -78,6 +80,20 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.
+
+</details>
+
+<details>
+<summary><strong>Editing shortcuts</strong></summary>
+
+These work in the LaTeX Review editor only; Orca's built-in editor does not let plugins edit text. Press `Cmd+L` (`Ctrl+L` on Windows and Linux), release, then the second key, with or without `Cmd`/`Ctrl`. They follow the VS Code LaTeX Workshop extension.
+
+| Keys | Action |
+| --- | --- |
+| `Cmd+L Enter` | Insert `\item` on a new line |
+
+- With **Continue lists on Enter** on, Enter at the end of an `\item` line adds the next `\item` (`\item[]` after a description item). Enter on an empty `\item` removes it, ending the list. An open completion list still takes Enter first.
+- Turn **LaTeX editing shortcuts** off if another tool needs `Cmd+L` in the editor.
 
 </details>
 
