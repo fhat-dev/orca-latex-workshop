@@ -90,24 +90,31 @@ const MAX_SPACE = 1024
 export function scanGroups(text) {
   const close = new Int32Array(text.length).fill(-1)
   const bracket = new Int32Array(text.length).fill(-1)
-  const braces = []
-  const pending = [[]]
+  // Open `{` offsets, as a typed stack.
+  const braces = new Int32Array(text.length)
+  let depth = 0
+  // `[` offsets waiting for a `]`, by brace depth; an entry exists only once a `[` appears there,
+  // so a flood of `{` costs no more than the tables themselves.
+  const pending = new Map()
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i]
     if (char === '\\') i += 1
     else if (char === '{') {
-      braces.push(i)
-      pending.push([])
+      braces[depth] = i
+      depth += 1
+      pending.delete(depth)
     } else if (char === '}') {
-      if (braces.length) {
-        close[braces.pop()] = i
-        pending.pop()
-      } else pending[0] = []
-    } else if (char === '[') pending.at(-1).push(i)
-    else if (char === ']') {
-      const open = pending.at(-1)
-      for (const at of open) bracket[at] = i
-      open.length = 0
+      pending.delete(depth)
+      if (depth) {
+        depth -= 1
+        close[braces[depth]] = i
+      }
+    } else if (char === '[') {
+      if (!pending.has(depth)) pending.set(depth, [])
+      pending.get(depth).push(i)
+    } else if (char === ']') {
+      for (const at of pending.get(depth) ?? []) bracket[at] = i
+      pending.delete(depth)
     }
   }
   return { text, close, bracket }

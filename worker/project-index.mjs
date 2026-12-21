@@ -357,13 +357,18 @@ export async function indexProject({
       found = await insideFile(worktree, path.resolve(directory, request.name))
       if (found) break
     }
-    if (!found && kpsewhich && BARE_NAME.test(request.name) && lookups < MAX_LOOKUPS) {
-      lookups += 1
-      found = await lookUp(kpsewhich, request.name)
+    let limited = false
+    if (!found && kpsewhich && BARE_NAME.test(request.name)) {
+      const cached = cachedLookUp(kpsewhich, request.name)
+      if (cached !== undefined) found = cached
+      else if (lookups < MAX_LOOKUPS) {
+        lookups += 1
+        found = await lookUp(kpsewhich, request.name)
+      } else limited = true
     }
     const at = { file: request.file, line: request.line }
     if (!found) {
-      index.missing.push({ path: request.name, ...at })
+      index.missing.push({ path: request.name, ...at, ...(limited ? { reason: 'lookup limit' } : {}) })
       continue
     }
     if (bibSeen.has(found)) continue
@@ -386,10 +391,14 @@ export async function indexProject({
     for (const entry of parseBib(text, name)) index.bib.push(entry)
   }
 
+  /** A recent kpsewhich answer (a path or null), or undefined when there is none. */
+  function cachedLookUp(program, name) {
+    const cached = kpsewhichAnswers.get([program, rootDir, name].join('\0'))
+    return cached && Date.now() - cached.time < KPSEWHICH_MS ? cached.result : undefined
+  }
+
   async function lookUp(program, name) {
     const key = [program, rootDir, name].join('\0')
-    const cached = kpsewhichAnswers.get(key)
-    if (cached && Date.now() - cached.time < KPSEWHICH_MS) return cached.result
     const result = await exec(program, [name], { cwd: rootDir, timeout: 5000, signal })
       .then(({ stdout }) => stdout.trim().split('\n')[0] || null, () => null)
     // kpsewhich may answer relative to its working folder.

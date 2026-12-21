@@ -286,6 +286,15 @@ test('complete.index serves a cached, trimmed index for a review session', async
   const grown = await handler({ key: 'k1' })
   assert.deepEqual(grown.labels.map(({ name }) => name), ['two', 'chap'])
   assert.ok(grown.paths.includes('paper/chap.tex'))
+  // Inside a folder the path scan skips, the nearest existing folder is watched instead.
+  await mkdir(path.join(root, 'paper/out'))
+  await writeFile(path.join(root, 'paper/main.tex'), '\\documentclass{article}\n\\input{out/gen}\n')
+  Date.now = () => realNow() + 25_000
+  assert.deepEqual((await handler({ key: 'k1' })).labels, [])
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await writeFile(path.join(root, 'paper/out/gen.tex'), '\\label{gen}\n')
+  Date.now = () => realNow() + 30_000
+  assert.deepEqual((await handler({ key: 'k1' })).labels.map(({ name }) => name), ['gen'])
   assert.equal(await handler({ key: 'missing' }), null)
   assert.deepEqual(await completionWorker(new Map(), { completeEnabled: false })({ key: 'k1' }), { enabled: false })
 })
@@ -517,6 +526,18 @@ test('kpsewhich gets only bare names, and its relative answers resolve from the 
   assert.deepEqual(index.bib.map(({ key }) => key), ['lib'])
   assert.deepEqual(index.bibFiles, ['elsewhere/lib.bib'])
   assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n'), ['lib.bib', 'référence.bib'])
+  // Cached answers do not use up the lookup limit; past it, names are reported with a reason.
+  const names = Array.from({ length: 10 }, (_, i) => `n${i}.bib`)
+  await writeFile(path.join(root, 'main.tex'), '\\documentclass{article}\n\\addbibresource{lib.bib}\n' +
+    names.map((name) => `\\addbibresource{${name}}`).join('\n'))
+  const limited = await indexProject({ root, rootFile: 'main.tex', kpsewhich: program })
+  assert.deepEqual(limited.bib.map(({ key }) => key), ['lib'])
+  assert.deepEqual(limited.missing.filter(({ reason }) => reason === 'lookup limit').map(({ path: name }) => name), [])
+  const more = await indexProject({
+    root, rootFile: 'main.tex', kpsewhich: program,
+    overrides: { 'main.tex': '\\documentclass{article}\n' + names.map((name) => `\\addbibresource{x${name}}`).join('\n') + '\n\\addbibresource{last.bib}' }
+  })
+  assert.deepEqual(more.missing.filter(({ reason }) => reason === 'lookup limit').map(({ path: name }) => name), ['last.bib'])
 })
 
 test('readAux reads only regular files inside the main .aux folder', async (t) => {

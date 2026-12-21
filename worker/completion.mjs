@@ -23,6 +23,17 @@ export async function listProjectPaths(root) {
   return (await scanProject(root)).paths
 }
 
+/** The closest folder at or above `target`'s folder that exists inside `workspace`, or null. */
+async function nearestFolder(workspace, target) {
+  let folder = path.dirname(target)
+  while (folder.startsWith(workspace) && path.relative(workspace, folder) !== '..') {
+    if ((await stat(folder).catch(() => null))?.isDirectory()) return folder
+    if (folder === workspace) return null
+    folder = path.dirname(folder)
+  }
+  return null
+}
+
 /** The offered files, and every folder looked at (absolute) so changes to them can be noticed. */
 async function scanProject(root) {
   const found = []
@@ -118,7 +129,12 @@ export function registerCompletion(orca, { session, settings }) {
     const indexed = index.files.filter(({ path: file }) => !path.isAbsolute(file)).map(({ path: file }) => path.join(workspace, file))
     // A folder's mtime changes when a file is created, removed or renamed in it, so watching the
     // folders catches a missing \input that now exists and new files for path completion.
-    const files = [...new Set([...indexed, ...indexed.map((file) => path.dirname(file)), ...dirs])]
+    // The path scan skips build folders, hidden and deep ones, so also watch the nearest existing
+    // folder of each input that could not be found.
+    const rootDir = path.dirname(path.join(workspace, entry.root))
+    const waiting = await Promise.all(index.missing.filter(({ reason }) => !reason).flatMap(({ path: name, file }) =>
+      [rootDir, path.dirname(path.join(workspace, file))].map((base) => nearestFolder(workspace, path.resolve(base, name)))))
+    const files = [...new Set([...indexed, ...indexed.map((file) => path.dirname(file)), ...dirs, ...waiting.filter(Boolean)])]
     return { payload: completionPayload(index, paths, current, entry.root), files, signature: await signature(files) }
   }
 
