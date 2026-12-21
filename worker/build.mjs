@@ -4,15 +4,22 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { retryClean } from './clean.mjs'
 import { compileDocument } from './compile.mjs'
 import { chooseEngine } from './discover.mjs'
+import { runExternalBuild } from './external-build.mjs'
+import { magicCompileOptions, readMagic } from './magic.mjs'
+import { searchPaths } from './build-paths.mjs'
 import { copySources, isInside } from './files.mjs'
 import { detectTools } from './tools.mjs'
 
 let toolchain
 
 export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}, { diffBase, prepare } = {}) {
-  const { engine: engineSetting = 'auto', useLatexmk = true, texBinDir = '' } = settings
+  const {
+    engine: engineSetting = 'auto', useLatexmk = true, texBinDir = '', buildExternalCommand = '', buildOutDir = '',
+    buildMagicOptions = false, buildSearchPaths = ''
+  } = settings
   const folder = texBinDir.trim()
   const extraDir = folder.startsWith('~/') ? path.resolve(os.homedir(), folder.slice(2)) : folder
   if (extraDir && !path.isAbsolute(extraDir)) throw new Error('Extra TeX bin folder must be an absolute path.')
@@ -39,10 +46,21 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       })
       await writeFile(root, stdout)
     }
-    const run = await compileDocument({
-      root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output, useLatexmk,
-      shellEscape: false, trustProjectLatexmkrc: false, signal
-    })
+    const extra = searchPaths(buildSearchPaths, snapshot)
+    const magic = buildMagicOptions && !buildExternalCommand.trim() ? await readMagic(root) : null
+    const compile = () => buildExternalCommand.trim()
+      ? runExternalBuild({
+        command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, searchPaths: extra.dirs, signal
+      })
+      : compileDocument({
+        root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output,
+        // As in LaTeX Workshop, % !BIB comments bypass latexmk, which picks its own tool.
+        useLatexmk: useLatexmk && !magic?.hasBib,
+        shellEscape: false, trustProjectLatexmkrc: false, signal, searchPaths: extra.dirs,
+        ...magicCompileOptions(magic)
+      })
+    const run = await retryClean(await compile(), { snapshotRoot: root, output, settings, signal, compile })
+    for (const message of [...extra.warnings, ...(magic?.warnings ?? [])].reverse()) run.issues.unshift({ severity: 'warning', file: null, line: null, message })
     const issues = run.issues.slice(0, 100).map((issue) => {
       if (!issue.file) return issue
       const absolute = path.resolve(path.dirname(root), issue.file)
@@ -57,7 +75,7 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
     }
     const pdf = await readFile(run.pdfPath)
     const checksum = createHash('sha256').update(pdf).digest('hex')
-    const synctex = path.join(output, path.basename(relativeRoot, path.extname(relativeRoot)) + '.synctex.gz')
+    const synctex = run.synctexPath ?? path.join(output, (magic?.jobname ?? path.basename(relativeRoot, path.extname(relativeRoot))) + '.synctex.gz')
     return { issues, durationMs, logTail, revision: { id, snapshot, root, pdf: run.pdfPath, checksum, synctex } }
   } catch (error) {
     await rm(base, { recursive: true, force: true })

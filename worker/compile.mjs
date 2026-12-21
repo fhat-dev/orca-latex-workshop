@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { killTree } from './build-control.mjs'
 import { latexmkRcArgs } from './latexmkrc.mjs'
 import { needsRerun, parseLog } from './logparse.mjs'
 import { findRequirements } from './requirements.mjs'
@@ -11,19 +12,21 @@ const STEP_TIMEOUT_MS = 180_000
 const MAX_ENGINE_RUNS = 4
 const LOG_TAIL_BYTES = 12 * 1024
 
-function run(command, args, { cwd, env, signal }) {
+export function run(command, args, { cwd, env, signal }) {
   return new Promise((resolve) => {
     let output = ''
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Its own process group, so stopping latexmk also stops the engine it started (killTree).
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
     const collect = (chunk) => {
       output += chunk.toString('utf8')
       if (output.length > 4 * LOG_TAIL_BYTES) output = output.slice(-2 * LOG_TAIL_BYTES)
     }
     child.stdout.on('data', collect)
     child.stderr.on('data', collect)
-    const timer = setTimeout(() => child.kill('SIGKILL'), STEP_TIMEOUT_MS)
-    const onAbort = () => child.kill('SIGKILL')
+    const timer = setTimeout(() => killTree(child), STEP_TIMEOUT_MS)
+    const onAbort = () => killTree(child)
     signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
     child.on('error', (error) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
@@ -109,7 +112,7 @@ export async function compileDocument(options) {
 }
 
 /** The child processes' environment: TeX's search paths with the unsaved buffers first. */
-function buildEnv(options, dir) {
+export function buildEnv(options, dir) {
   return {
     ...process.env,
     PATH: [...options.searchDirs, process.env.PATH ?? ''].join(path.delimiter),
@@ -119,9 +122,10 @@ function buildEnv(options, dir) {
     half_error_line: '238',
     // Unsaved buffers come first, then the project folder, then TeX's own tree (the trailing
     // empty entry). BibTeX runs inside the output folder but its .bib files sit with the sources.
-    TEXINPUTS: [options.overlayDir, dir, ''].filter((entry) => entry !== undefined).join(path.delimiter),
-    BIBINPUTS: [options.overlayDir, dir, ''].filter((entry) => entry !== undefined).join(path.delimiter),
-    BSTINPUTS: [options.overlayDir, dir, ''].filter((entry) => entry !== undefined).join(path.delimiter),
+    // Extra folders from the buildSearchPaths setting come after the project's.
+    TEXINPUTS: [options.overlayDir, dir, ...(options.searchPaths ?? []), ''].filter((entry) => entry !== undefined).join(path.delimiter),
+    BIBINPUTS: [options.overlayDir, dir, ...(options.searchPaths ?? []), ''].filter((entry) => entry !== undefined).join(path.delimiter),
+    BSTINPUTS: [options.overlayDir, dir, ...(options.searchPaths ?? []), ''].filter((entry) => entry !== undefined).join(path.delimiter),
     // A precompiled preamble sits in the output folder.
     TEXFORMATS: [options.outDir, ''].join(path.delimiter)
   }
@@ -160,7 +164,10 @@ async function compileOnce(options, format) {
   const started = Date.now()
   const dir = path.dirname(options.root)
   const file = path.basename(options.root)
-  const base = file.replace(/\.[^.]+$/, '')
+  // A file named like an option (-shell-escape.tex) is passed as a path, never as an option.
+  const fileArg = file.startsWith('-') ? './' + file : file
+  // A -jobname from a % !TEX options comment renames every output.
+  const base = options.jobname ?? file.replace(/\.[^.]+$/, '')
   const outDir = options.outDir
   const pdfPath = path.join(outDir, `${base}.pdf`)
   const logPath = path.join(outDir, `${base}.log`)
@@ -171,6 +178,8 @@ async function compileOnce(options, format) {
   const common = ['-interaction=nonstopmode', '-file-line-error', '-synctex=1', '-recorder']
   common.push(options.shellEscape ? '-shell-escape' : '-no-shell-escape')
   if (outDir !== dir) common.push(`-output-directory=${outDir}`)
+  if (options.jobname) common.push(`-jobname=${options.jobname}`)
+  const engineOptions = options.engineOptions ?? []
 
   const before = (await exists(pdfPath)) ? (await stat(pdfPath)).mtimeMs : 0
   const steps = []
@@ -187,10 +196,11 @@ async function compileOnce(options, format) {
     // (a file switching to its unsaved copy in the overlay folder looks unchanged to it).
     const rc = latexmkRcArgs({ dir, trustProjectRc: Boolean(options.trustProjectLatexmkrc) })
     const args = [...rc, flag, '-f', '-g', ...common.filter((arg) => !arg.startsWith('-output-directory'))]
+    args.push(...engineOptions.map((option) => `-latexoption=${option}`))
     // latexmk runs this command line for pdfLaTeX, with its own options (%O) and the file (%S).
     if (format) args.push(`-pdflatex="${engineCommand}" -fmt=${format.name} %O %S`)
     if (outDir !== dir) args.push(`-outdir=${outDir}`)
-    args.push(file)
+    args.push(fileArg)
     const result = await run(options.tools.latexmk, args, { cwd: dir, env, signal: options.signal })
     steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut })
     if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
@@ -200,7 +210,7 @@ async function compileOnce(options, format) {
     let bibDone = false
     for (;;) {
       if (options.signal?.aborted) break
-      const result = await run(engineCommand, [...common, ...(format ? [`-fmt=${format.name}`] : []), file], { cwd: dir, env, signal: options.signal })
+      const result = await run(engineCommand, [...common, ...engineOptions, ...(format ? [`-fmt=${format.name}`] : []), fileArg], { cwd: dir, env, signal: options.signal })
       runs += 1
       steps.push({ tool: options.engine, code: result.code, timedOut: result.timedOut })
       if (result.timedOut) {
@@ -220,13 +230,21 @@ async function compileOnce(options, format) {
         const aux = await readIfExists(path.join(outDir, `${base}.aux`))
         let bibTool = null
         let bibArgs = []
+        // BibTeX and Biber would read a name starting with a dash as an option.
+        const bibBase = base.startsWith('-') ? './' + base : base
         if (await exists(bcf)) {
           bibTool = 'biber'
-          bibArgs = [`--input-directory=${dir}`, `--output-directory=${outDir}`, base]
+          bibArgs = [`--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase]
         } else if (/\\bibdata\{/.test(aux)) {
           bibTool = 'bibtex'
-          bibArgs = [base]
+          bibArgs = [bibBase]
         }
+        // A % !BIB program comment picks the tool; % !BIB options come before Workshop's own.
+        if (bibTool && options.bib?.program) {
+          bibTool = options.bib.program
+          bibArgs = bibTool === 'biber' ? [`--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase] : [bibBase]
+        }
+        if (bibTool && options.bib?.args) bibArgs = [...options.bib.args, ...bibArgs]
         if (bibTool) {
           if (!options.tools[bibTool]) {
             steps.push({ tool: bibTool, code: -1, missing: true })
@@ -256,7 +274,7 @@ async function compileOnce(options, format) {
   for (const step of steps) {
     if (step.missing) {
       continue // reported as a requirement below
-    } else if ((step.tool === 'bibtex' || step.tool === 'biber') && step.code !== 0) {
+    } else if (/^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool) && step.code !== 0) {
       const detail = (step.output ?? '').split('\n').filter((line) => /error|ERROR|I couldn't|I found no/.test(line)).slice(0, 5).join(' ')
       issues.unshift({ severity: 'warning', file: null, line: null, message: `${step.tool} failed${detail ? `: ${detail}` : '.'}` })
     }

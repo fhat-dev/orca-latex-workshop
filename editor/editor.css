@@ -110,7 +110,8 @@ button { color: inherit; background: var(--orca-secondary, ButtonFace); }
   border-block: 5px solid transparent;
   border-inline-start: 8px solid currentColor;
 }
-#compile { color: var(--orca-primary-foreground, ButtonText); background: var(--orca-primary, ButtonFace); }
+.icon-stop { width: 9px; height: 9px; border-radius: 1px; background: currentColor; }
+#compile, #stop-build { color: var(--orca-primary-foreground, ButtonText); background: var(--orca-primary, ButtonFace); }
 button:not(:disabled) { cursor: pointer; }
 #feedback { flex-basis: 100%; color: var(--orca-muted-foreground, CanvasText); overflow-wrap: anywhere; }
 #feedback:empty { display: none; }
@@ -134,7 +135,11 @@ button:not(:disabled) { cursor: pointer; }
   background: var(--orca-card, Canvas);
   border-bottom: 1px solid var(--log-border);
 }
-.log-heading h2 { margin: 0; font-size: 13px; }
+.log-heading h2 { margin: 0; margin-inline-end: auto; font-size: 13px; }
+.log-heading { gap: 6px; }
+.text-button { padding: 3px 8px; border: 0; border-radius: 5px; font-size: 12px; }
+#clean-status { margin: 8px 12px; color: var(--orca-muted-foreground, CanvasText); }
+#clean-status:empty { display: none; }
 .agent-icon {
   width: 16px;
   height: 12px;

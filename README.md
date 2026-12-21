@@ -69,6 +69,15 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | @ shortcuts | Off | Type `@` and a character for a symbol, such as `@a` for `\alpha` |
 | Custom @ shortcuts | (none) | A JSON object of extra or replaced shortcuts |
 | Largest bibliography file to read | 2048 KB | Larger `.bib` files are left out of citation completion |
+| External build command | (none) | Runs your own command, such as `make pdf`, instead of `latexmk` or the engine |
+| External build output folder | (none) | Where that command writes the PDF, relative to the main document |
+| Auxiliary files to clean | LaTeX Workshop's list | File names **Clean aux files** removes, with `*`, `?` and `%DOCFILE%` |
+| Clean and retry failed builds | Off | Builds once more without auxiliary files copied from the worktree |
+| Build a subfile | On its own | For a `subfiles` document: build it alone, build its main document, or ask |
+| Use TeX and BIB option comments | Off | Follows `% !TEX options`, `% !BIB program` and `% !BIB options` |
+| Main document filter | (none) | Globs for files that may be main documents; `!` excludes |
+| Extra TeX and bibliography folders | (none) | More folders for TeX, BibTeX and Biber to search |
+| Files that don't trigger a build | (none) | Globs for files whose changes don't start an automatic build |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -82,6 +91,14 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - In the build log, click a diagnostic with a TeX file and line to jump there.
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
+- While a build runs, **Compile** becomes **Stop build**. **LaTeX: Stop build** in Orca's command palette stops every build in the current worktree. Stopping ends the TeX tools the build started and keeps the last PDF.
+- With **Use TeX and BIB option comments** on, comments in the first lines of the main document, before any other line, set build options as in VS Code's LaTeX Workshop: `% !TEX options = -halt-on-error -jobname=thesis` passes engine options (through `-latexoption` with `latexmk`), `% !BIB program = biber` picks `bibtex`, `bibtex8`, `bibtexu`, `upbibtex`, `pbibtex` or `biber`, and `% !BIB options = …` adds its options when a `% !BIB program` comment names the program. A `% !BIB` comment builds without `latexmk`. Only known safe engine options are passed: `-halt-on-error`, `-jobname`, `-8bit`, `-etex`, `-src-specials`, `-kpathsea-debug`, `-enc`, `-mltex`, `-output-comment`, `-parse-first-line`, `-draftmode`, `-nosocket`, `-safer`, `-utc` and `-papersize`. For the bibliography, only options that can't write files are passed, such as Biber's `--quiet`, `--sortlocale` and `--mincrossrefs`, or BibTeX's `-min-crossrefs` and `-terse` (plus `bibtex8`'s and `upbibtex`'s own). Others, such as `-shell-escape`, XeLaTeX's `-output-driver` or Biber's `--output-file`, are ignored with a warning in the build log.
+- **Files that don't trigger a build** skips automatic builds for changes to matching files, such as `data/**, *.csv` when a script writes results there. **Compile** and **Rebuild** still build.
+- **Main document filter** keeps files such as standalone figures from being taken for the main document: `!figures/**` excludes a folder, and `thesis.tex` alone allows only files with that name. An explicit `% !TEX root` comment still wins.
+- **Extra TeX and bibliography folders** adds shared style or `.bib` folders to the search path, for example `styles, bib//` (`//` searches subfolders). Relative folders are taken from the worktree.
+- A file that starts with `\documentclass[../main.tex]{subfiles}` builds on its own by default. Set **Build a subfile** to **Main document** to build the file it names instead, or to **Ask** to choose each time you open it.
+- Workshop builds a copy of your saved files and writes nothing into the worktree. Auxiliary files left there by other tools (a terminal `latexmk`, another editor) are copied into every build, and a stale `.aux` can break it. **Clean aux files** in the build log, or **LaTeX: Clean auxiliary files** in the command palette, removes them from the main document's folder and from subfolders with `.tex` files. It never removes a file Git tracks, and doesn't follow links. **Clean and retry failed builds** instead builds once more without those files when a build fails, leaving your worktree as it is.
+- **External build command** replaces `latexmk` and the engine with your own program, for example `make pdf` or `./build.sh %DOC%`. It runs from the root of the build snapshot, never through a shell, so quote arguments with spaces. Placeholders follow VS Code's LaTeX Workshop: `%DOC%` (main document without extension), `%DOC_EXT%`, `%DOCFILE%` (file name without extension), `%DOCFILE_EXT%`, `%DIR%`, `%OUTDIR%`, `%TMPDIR%`, `%WORKSPACE_FOLDER%`, `%RELATIVE_DIR%` and `%RELATIVE_DOC%`. Workshop then reads `<document>.pdf`, its `.synctex.gz` and `.log` from `%OUTDIR%`, or else from the document's folder. Set **External build output folder** when the command writes somewhere else, such as `build`.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.
 
 </details>
@@ -151,9 +168,11 @@ LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as yo
 
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **kpsewhich.** For citation completion it runs `kpsewhich` to find a `.bib` file named in the document that is not in the worktree, as TeX would. It reads that file only.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, or the `bibtex8`, `bibtexu`, `upbibtex` or `pbibtex` a `% !BIB program` comment names, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **Your external build command.** Only when you set **External build command**: it runs that program as you, on the build snapshot, with the same tool search path. Whatever it runs, such as `make` reading the project's Makefile, is outside Workshop's shell-escape guard.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
-- **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.
+- **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`. **Clean aux files** deletes untracked files matching **Auxiliary files to clean** in your worktree, only when you ask.
 - **Network.** The browser review page is served on a private loopback address (`127.0.0.1`) with a random per-session key. The plugin makes no other network connections and collects no analytics.
 
 ## Development

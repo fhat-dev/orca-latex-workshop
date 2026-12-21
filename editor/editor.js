@@ -3,6 +3,7 @@ import {
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
 import { latexCompletion } from './features/completion.js'
+import { setupBuildControls } from './features/build-controls.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -33,6 +34,7 @@ let requestInFlight = false
 let compileQueued = false
 let opening = false
 let diagnosisBusy = false
+const buildControls = setupBuildControls({ stop: $('stop-build'), compile, clean: $('clean-aux'), cleanStatus: $('clean-status'), key: () => entry?.key, onError: (error) => showToolbarError(error) })
 
 function toggleLog(show) {
   logToggle.setAttribute('aria-expanded', String(show))
@@ -66,7 +68,7 @@ async function openDiagnostic(file, line) {
 
 function renderLog(state) {
   const issues = [...state.issues]
-  const failed = state.completedStatus === 'failed'
+  const failed = state.completedStatus === 'failed' && !state.stopped
   if (failed && !issues.some(({ severity }) => severity === 'error')) {
     issues.unshift({ severity: 'error', message: state.error || 'TeX exited with an error.' })
   }
@@ -114,7 +116,7 @@ function renderLog(state) {
   $('issues').replaceChildren(...rows)
   $('issues').hidden = !rows.length
   $('log-summary').hidden = rows.length > 0
-  $('log-summary').textContent = 'No diagnostics for this build.'
+  $('log-summary').textContent = state.stopped ? 'Build stopped.' : 'No diagnostics for this build.'
   $('raw-log').hidden = !state.logTail
   $('output').textContent = state.logTail || ''
   if (failed) toggleLog(true)
@@ -127,7 +129,7 @@ function showBuildStatus(state, durationMs) {
     compileTime.textContent = elapsed ? `${elapsed} s` : ''
     compileTime.dateTime = elapsed ? `PT${elapsed}S` : ''
   }
-  const label = { idle: 'Ready to compile', building: 'Compiling', ready: 'Compiled', failed: 'Build failed' }[state]
+  const label = { idle: 'Ready to compile', building: 'Compiling', ready: 'Compiled', failed: 'Build failed', stopped: 'Build stopped' }[state]
   const message = compileTime.hidden ? label : `${label}. Last compile took ${compileTime.textContent}`
   buildIndicator.dataset.state = state
   buildTooltip.textContent = label
@@ -136,7 +138,8 @@ function showBuildStatus(state, durationMs) {
 
 function renderBuild(state) {
   compile.disabled = !entry || state.status === 'building'
-  showBuildStatus(state.status, state.durationMs)
+  buildControls.render(state.status)
+  showBuildStatus(state.stopped && state.status === 'failed' ? 'stopped' : state.status, state.durationMs)
   if (buildNumber !== state.buildNumber && state.buildNumber) {
     buildNumber = state.buildNumber
     renderLog(state)
@@ -270,6 +273,7 @@ compile.addEventListener('click', () => {
   compile.disabled = true
   feedback.textContent = ''
   showBuildStatus('building')
+  buildControls.render('building')
   updateDiagnosisButton()
   void updateBuild(true)
 })

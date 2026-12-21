@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { registerBuildFeatures } from './build-control.mjs'
 import { discoverReviewRoot } from './discover.mjs'
 import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
@@ -58,7 +59,9 @@ export default async function activate(orca) {
     const { workspaceId, prefix, complete } = input ?? {}
     const context = workspaceId ? null : await orca.host.call('workspace.readContext')
     const row = await workspace(workspaceId ?? context?.workspaceId)
-    const discovery = await discoverReviewRoot(row.path, prefix, complete)
+    const discovery = await discoverReviewRoot(row.path, prefix, complete, {
+      subfiles: settings.buildSubfiles, rootFilter: settings.buildRootFilter
+    })
     return { id: row.id, ...discovery, jump: takeJump(row.id, discovery.sourceFile) }
   })
 
@@ -152,6 +155,8 @@ export default async function activate(orca) {
     if (!entry) throw new Error('The review session expired. Try opening the diagnostic again.')
     return openSource(entry.session.workspace, { file, line })
   })
+
+  registerBuildFeatures(orca, { sessions: () => sessions })
 
   close = async () => {
     settingsSubscription.dispose()

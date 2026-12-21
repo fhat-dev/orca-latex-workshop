@@ -40,7 +40,9 @@
       "caption": "Review each change, then accept"
     }
   ],
-  "engines": { "orca": ">=1.4.259" },
+  "engines": {
+    "orca": ">=1.4.259"
+  },
   "pluginApi": 1,
   "main": "worker/main.mjs",
   "contributes": {
@@ -50,8 +52,18 @@
         "title": "TeX engine",
         "description": "Auto follows a TeX program comment, chooses XeLaTeX for Unicode font packages, and uses pdfLaTeX otherwise.",
         "type": "string",
-        "enum": ["auto", "pdflatex", "xelatex", "lualatex"],
-        "enumLabels": ["Auto", "pdfLaTeX", "XeLaTeX", "LuaLaTeX"],
+        "enum": [
+          "auto",
+          "pdflatex",
+          "xelatex",
+          "lualatex"
+        ],
+        "enumLabels": [
+          "Auto",
+          "pdfLaTeX",
+          "XeLaTeX",
+          "LuaLaTeX"
+        ],
         "default": "auto"
       },
       {
@@ -124,23 +136,128 @@
         "default": 2048,
         "minimum": 1,
         "maximum": 102400
+      },
+      {
+        "key": "buildExternalCommand",
+        "title": "External build command",
+        "description": "Run this instead of latexmk or the TeX engine, for example make pdf or ./build.sh %DOC%. It runs without a shell from the worktree's root, on the build snapshot. Placeholders: %DOC%, %DOC_EXT%, %DOCFILE%, %DOCFILE_EXT%, %DIR%, %OUTDIR%, %TMPDIR%, %WORKSPACE_FOLDER%, %RELATIVE_DIR%, %RELATIVE_DOC%.",
+        "type": "string",
+        "default": "",
+        "placeholder": "make pdf",
+        "maxLength": 1000
+      },
+      {
+        "key": "buildOutDir",
+        "title": "External build output folder",
+        "description": "Where the external build command writes the PDF, relative to the main document's folder; also what %OUTDIR% means. Empty uses Workshop's own output folder. Placeholders work here too.",
+        "type": "string",
+        "default": "",
+        "placeholder": "build",
+        "maxLength": 500
+      },
+      {
+        "key": "buildCleanFileTypes",
+        "title": "Auxiliary files to clean",
+        "description": "Comma-separated file names, with * and ? wildcards and %DOCFILE% for the main document's name. Cleaning looks in the main document's folder and its subfolders with .tex files, and never removes files Git tracks. Empty uses LaTeX Workshop's list plus chapter .aux files.",
+        "type": "string",
+        "default": "",
+        "placeholder": "%DOCFILE%.aux, %DOCFILE%.bbl, *.aux",
+        "maxLength": 2000
+      },
+      {
+        "key": "buildCleanAndRetry",
+        "title": "Clean and retry failed builds",
+        "description": "When a build fails and the worktree has auxiliary files from another tool, build once more without them. Your files are not changed.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "buildSubfiles",
+        "title": "Build a subfile",
+        "description": "For a file written with the subfiles package: build it on its own, build its main document, or ask each time you open it.",
+        "type": "string",
+        "enum": [
+          "subfile",
+          "main",
+          "ask"
+        ],
+        "enumLabels": [
+          "On its own",
+          "Main document",
+          "Ask"
+        ],
+        "default": "subfile"
+      },
+      {
+        "key": "buildMagicOptions",
+        "title": "Use TeX and BIB option comments",
+        "description": "Follow % !TEX options, % !BIB program and % !BIB options comments at the top of the main document. Options that could turn on shell escape, run programs or move the output are ignored. A % !BIB comment builds without latexmk.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "buildRootFilter",
+        "title": "Main document filter",
+        "description": "Comma-separated globs, relative to the worktree, for files that may be main documents. Start a glob with ! to exclude, for example !figures/**. A glob without / matches file names in any folder. Empty allows every .tex file with \\documentclass.",
+        "type": "string",
+        "default": "",
+        "placeholder": "!figures/**, !**/standalone-*.tex",
+        "maxLength": 1000
+      },
+      {
+        "key": "buildSearchPaths",
+        "title": "Extra TeX and bibliography folders",
+        "description": "Comma-separated folders TeX, BibTeX and Biber search after the document's own: relative to the worktree, or absolute. End a folder with // to search its subfolders too.",
+        "type": "string",
+        "default": "",
+        "placeholder": "styles, bib//",
+        "maxLength": 1000
+      },
+      {
+        "key": "buildIgnore",
+        "title": "Files that don't trigger a build",
+        "description": "Comma-separated globs, relative to the worktree. Saving a matching file doesn't start an automatic build. A glob without / matches file names in any folder.",
+        "type": "string",
+        "default": "",
+        "placeholder": "data/**, *.csv",
+        "maxLength": 1000
       }
     ],
     "customEditors": [
       {
         "id": "review",
         "title": "LaTeX Review",
-        "extensions": [".tex"],
+        "extensions": [
+          ".tex"
+        ],
         "entry": "editor/index.html",
         "priority": "default",
         "contentKind": "text",
         "frame": "isolated"
       }
+    ],
+    "commands": [
+      {
+        "id": "build.stop",
+        "title": "LaTeX: Stop build",
+        "when": "workspace"
+      },
+      {
+        "id": "build.clean",
+        "title": "LaTeX: Clean auxiliary files",
+        "when": "workspace"
+      }
     ]
   },
   "capabilities": [
-    { "kind": "settings:own" },
-    { "kind": "workspace:read" },
-    { "kind": "workspace:write" }
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
   ]
 }

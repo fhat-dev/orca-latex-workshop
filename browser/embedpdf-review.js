@@ -482,6 +482,7 @@ function setActiveComment(id) {
 
 function updateStatus() {
   const [kind, label] = pinned ? ['original', current?.revision === state.latest ? 'Commented version' : 'Earlier version'] :
+    state.stopped && state.status === 'failed' ? ['idle', 'Build stopped'] :
     state.status === 'failed' ? ['error', 'Build failed'] :
       state.status === 'building' ? ['building', 'Compiling'] : state.latest ?
         state.autoCompile ? ['live', 'Live preview'] : ['idle', 'Manual builds'] : ['idle', 'Waiting for PDF']
@@ -489,7 +490,7 @@ function updateStatus() {
   if (status.textContent !== label) status.textContent = label
   status.dataset.kind = kind
   const buildError = $('build-error')
-  const error = (state.status === 'failed' && state.error) || state.watchError || ''
+  const error = (state.status === 'failed' && !state.stopped && state.error) || state.watchError || ''
   if (buildError.textContent !== error) buildError.textContent = error
   buildError.hidden = !error
   $('rebuild').disabled = state.status === 'building'

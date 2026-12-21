@@ -5,7 +5,8 @@ import { access, constants, readdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-const NAMES = ['latexmk', 'latexdiff', 'pdflatex', 'xelatex', 'lualatex', 'bibtex', 'biber', 'kpsewhich', 'tlmgr', 'miktex', 'mpm']
+const NAMES = ['latexmk', 'latexdiff', 'pdflatex', 'xelatex', 'lualatex', 'bibtex', 'biber', 'kpsewhich', 'tlmgr', 'miktex', 'mpm',
+  'bibtex8', 'bibtexu', 'upbibtex', 'pbibtex']
 const isWindows = process.platform === 'win32'
 const isMac = process.platform === 'darwin'
 const home = os.homedir()
