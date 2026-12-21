@@ -270,7 +270,9 @@ function threadResult(proposal, comment) {
     } else if (proposal.unanswered?.includes(message.id)) {
       result.append(element('span', 'No reply from agent', 'thread-label unanswered'))
     } else if (pending && !reply && message === (turns.at(-1) ?? comment)) {
-      result.append(element('span', proposal.error ? 'Review needs attention' : 'With agent', 'thread-label'))
+      result.append(proposal.error
+        ? element('span', 'Review needs attention', 'thread-label')
+        : element('span', 'Waiting for the agent’s reply…', 'thread-label waiting'))
     }
   }
   if (complete && proposal.capture && !proposal.edits?.length && proposal.comments[0] === comment.id) {

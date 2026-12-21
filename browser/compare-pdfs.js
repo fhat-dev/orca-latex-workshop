@@ -58,6 +58,18 @@ async function openPane(EmbedPDF, name, url) {
 
 const toRect = ({ x, y, w, h }) => ({ x, y, width: w, height: h })
 
+// Scroll a pane to a box on a page. A large PDF may still be laying out its pages,
+// which can swallow the first scroll, so try again until the page is in view.
+async function jump(pane, page, box) {
+  const options = box ? { rect: toRect(box), align: { y: .25 }, behavior: 'instant' } : { behavior: 'instant' }
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    if (box) pane.stage.reveal(page, options)
+    else pane.stage.goToPage(page, options)
+    await new Promise((resolve) => setTimeout(resolve, attempt ? 250 : 80))
+    if (pane.stage.getCurrentPageIndex() === page) return
+  }
+}
+
 async function reveal(pane, target, color) {
   await Promise.all(pane.markers.map((ref) => pane.annotations.delete(ref)))
   pane.markers = []
@@ -66,10 +78,10 @@ async function reveal(pane, target, color) {
     return
   }
   const page = target.page - 1
-  pane.stage.reveal(page, { rect: toRect(target.boxes[0]), align: { y: .25 }, behavior: 'instant' })
+  await jump(pane, page, target.boxes[0])
   pane.label.textContent = target.anchor === 'comment'
     ? `Page ${target.page} · commented area`
-    : `Page ${target.page} · source line ${target.line}`
+    : `Page ${target.page} · ${target.approximate ? 'near ' : ''}source line ${target.line}`
   for (const box of target.boxes) {
     const { annotation } = await pane.annotations.create(page, {
       subtype: 'square', box: toRect(box), color, interiorColor: color, opacity: .2, strokeWidth: 1
@@ -137,10 +149,11 @@ async function showChange() {
 
 async function locateChange() {
   if (!$('inline-pane').hidden) {
+    // latexdiff markup shifts text a little, so the proposed PDF's position is close, not exact.
     const target = currentChange?.proposed ?? currentChange?.original
     if (inlinePane && target) {
       const page = Math.min(target.page, inlinePane.stage.getPageCount())
-      inlinePane.stage.goToPage(page - 1, { behavior: 'instant' })
+      await jump(inlinePane, page - 1, page === target.page ? target.boxes[0] : null)
     }
     return
   }
@@ -213,6 +226,7 @@ function move(offset) {
 
 $('previous').addEventListener('click', () => move(-1))
 $('next').addEventListener('click', () => move(1))
+$('locate').addEventListener('click', () => queueUpdate(locateChange))
 $('accept').addEventListener('click', () => {
   $('scope').textContent = `This applies the entire proposal across ${files.length} ${files.length === 1 ? 'file' : 'files'}. You’ve opened ${viewed.size} of ${steps.length} changes in this view.`
   $('accept-dialog').showModal()

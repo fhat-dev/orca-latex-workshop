@@ -493,6 +493,18 @@ test('saved preview, failed rebuild and isolated proposal acceptance', { timeout
   const fallback = await proposalComparison(missing, ready, frozen, { file: fileIndex, hunk: 0 })
   assert.deepEqual(fallback.original, { page: comment.page, boxes: [comment.rect], anchor: 'comment' })
   assert.equal(fallback.proposed, null)
+  const near = []
+  const unmatched = {
+    ...missing,
+    syncFor: () => ({
+      forwardChanged: () => null,
+      forward: (file, line) => (near.push([path.basename(file), line]), { page: 3, line: line + 1, boxes: [] })
+    })
+  }
+  const approximate = await proposalComparison(unmatched, ready, frozen, { file: fileIndex, hunk: 0 })
+  assert.deepEqual(approximate.original, fallback.original)
+  assert.deepEqual(approximate.proposed, { page: 3, line: 2, boxes: [], approximate: true })
+  assert.deepEqual(near, [[path.basename(relativeChapter), 1]])
   assert.equal(change.proposed.page, 2)
   assert.match(change.diff, /-Saved draft\./)
   assert.match(change.diff, /\+Proposed draft\./)

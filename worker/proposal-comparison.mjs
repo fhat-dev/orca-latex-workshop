@@ -41,6 +41,8 @@ async function parseComparison(workspacePath, patchPath) {
       continue
     }
     if (!hunk) continue
+    // Where the first change sits on each side, for a pure addition or deletion too.
+    if (!hunk.near && (line.startsWith('-') || line.startsWith('+'))) hunk.near = { original: before, proposed: after }
     if (line.startsWith('-')) hunk.removed.push(before++)
     else if (line.startsWith('+')) hunk.added.push(after++)
     else if (line.startsWith(' ')) {
@@ -57,6 +59,15 @@ function position(session, revision, file, lines) {
   const absolute = path.resolve(revision.snapshot, file)
   if (!lines.length || !isInside(revision.snapshot, absolute)) return null
   return session.syncFor(revision).forwardChanged(absolute, lines)
+}
+
+// No changed line left a SyncTeX record (a deletion, a figure, a mid-paragraph line):
+// the nearest line that did, from where the change sits.
+async function nearby(session, revision, file, line) {
+  const absolute = path.resolve(revision.snapshot, file)
+  if (!line || !isInside(revision.snapshot, absolute)) return null
+  const found = await session.syncFor(revision).forward?.(absolute, line)
+  return found ? { ...found, approximate: true } : null
 }
 
 function comparisonFiles(session, frozen) {
@@ -134,9 +145,11 @@ export async function proposalComparison(session, proposal, frozen, change) {
   if (!hunk) return null
   const [matched, proposed] = await Promise.all([
     position(session, baseline, file.file, hunk.removed),
-    position(session, capture, file.file, hunk.added)
+    Promise.resolve(position(session, capture, file.file, hunk.added)).then((found) =>
+      found ?? nearby(session, capture, file.file, hunk.near?.proposed))
   ])
-  const original = matched ?? originalAnchor(session, frozen, change, baseline)
+  const original = matched ?? originalAnchor(session, frozen, change, baseline) ??
+    await nearby(session, baseline, file.file, hunk.near?.original)
   const limit = 64_000
   const diff = [hunk.heading, ...hunk.lines].join('\n')
   return { file: file.file, original, proposed, diff: diff.slice(0, limit), truncated: diff.length > limit }

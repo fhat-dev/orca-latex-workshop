@@ -122,10 +122,16 @@
 #change-nav { font-weight: 570; font-variant-numeric: tabular-nums; }
 #change-nav button { padding: 6px; }
 #change-nav button:disabled { opacity: .35; }
+#change-nav #locate {
+  margin-left: 8px; padding: 5px 11px 5px 8px; gap: 6px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+}
+#change-nav #locate:hover { border-color: var(--accent); color: var(--accent); }
 @container (max-width: 470px) {
   .diff-toolbar { padding: 5px; font-size: 12px; }
   .view-mode button { padding-inline: 7px; }
-  .view-mode svg, .change-label { display: none; }
+  .view-mode svg, .change-label, .locate-label { display: none; }
+  #change-nav #locate { padding: 6px; }
 }
 #inline-pane .added { color: light-dark(#184acb, #93bbff); text-decoration: underline wavy; }
 #inline-pane .removed { color: var(--danger); text-decoration: line-through; }
