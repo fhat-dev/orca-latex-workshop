@@ -26,7 +26,9 @@ export function projectIndex(session) {
   if (cached && cached.expires > Date.now() && cached.auxFile === auxFile) return cached.index
   const index = indexProject({ root: session.workspace.path, rootFile: session.root, signal: session.signal, auxFile })
   indexes.set(session, { index, auxFile, expires: Date.now() + INDEX_TTL_MS })
-  index.catch(() => indexes.delete(session))
+  index.catch(() => {
+    if (indexes.get(session)?.index === index) indexes.delete(session)
+  })
   return index
 }
 

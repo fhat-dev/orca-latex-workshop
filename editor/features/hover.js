@@ -130,20 +130,21 @@ async function content(view, options, target) {
   const key = options.key()
   if (!key) return null
   const sourceFile = options.file() ?? null
-  const text = () => view.state.doc.toString()
+  const text = view.state.doc.toString()
   if (target.kind === 'ref') {
-    const results = await Promise.all(target.values.map((label) => request('hover.ref', { key, label, sourceFile, text: text() })))
+    const results = await Promise.all(target.values.map((label) => request('hover.ref', { key, label, sourceFile, text })))
     return results.some(Boolean) ? results.filter(Boolean).map((result) => referenceSection(view, options, result)) : null
   }
   if (target.kind === 'cite') {
     const result = await request('hover.cite', { key, keys: target.values })
     return result ? result.entries.map(citationSection) : null
   }
-  const result = await request('hover.graphics', { key, path: target.values[0], sourceFile, text: text() })
+  const result = await request('hover.graphics', { key, path: target.values[0], sourceFile, text })
   return result ? [graphicsSection(result)] : null
 }
 
 const theme = EditorView.baseTheme({
+  '.cm-tooltip:has(> .cm-latex-hover)': { border: 'none', backgroundColor: 'transparent' },
   '.cm-latex-hover': {
     maxWidth: 'min(560px, 90vw)', maxHeight: '360px', overflow: 'auto', padding: '6px 8px',
     fontFamily: 'system-ui, sans-serif', fontSize: '12px', lineHeight: '1.45',
