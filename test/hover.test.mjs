@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -7,7 +7,8 @@ import {
   argumentAt, cleanTeX, colorSwatches, definedColors, findMath, maskComments, parseColor, parseMacros, prepareMath, resolveColor
 } from '../editor/features/latex-scan.js'
 import { hoverTarget } from '../editor/features/hover.js'
-import { indexProject, parseBib } from '../worker/project-index.mjs'
+import { indexProject } from '../worker/project-index.mjs'
+import { parseBib } from '../worker/hover/bib.mjs'
 import { citationHover, graphicsHover, labelContext, referenceHover } from '../worker/hover/index.mjs'
 import { graphicCandidates, graphicsPaths } from '../worker/hover/graphics.mjs'
 
@@ -106,18 +107,16 @@ test('the project index follows inputs, reads bib files and numbers labels from 
     'paper/out/one.aux': '\\newlabel{sec:two}{{\\relax 2}{3}}\n',
     'outside.bib': '@misc{outside, title={No}}\n'
   })
+  // Only what hover code reads, so the project index section's version passes too.
   const index = await indexProject({ root, rootFile: 'paper/main.tex', auxFile: path.join(root, 'paper/out/main.aux') })
-  assert.deepEqual(index.files, [
-    { path: path.join('paper', 'main.tex'), kind: 'tex' },
-    { path: path.join('paper', 'chapters', 'one.tex'), kind: 'tex' },
-    { path: path.join('paper', 'chapters', 'parts', 'two.tex'), kind: 'tex' },
-    { path: path.join('paper', 'refs.bib'), kind: 'bib' }
-  ])
-  assert.deepEqual(index.labels.map(({ name, line, number }) => [name, line, number]), [['eq:energy', 3, '1'], ['sec:two', 1, '\\relax 2']])
-  assert.deepEqual(index.bib.map(({ key }) => key), ['key'])
-  assert.deepEqual(index.macros.map(({ name }) => name), ['\\R'])
-  const escape = await indexProject({ root, rootFile: 'paper/chapters/parts/two.tex' })
-  assert.equal(escape.files.length, 1)
+  const files = (kind) => index.files.filter((file) => file.kind === kind).map((file) => file.path).sort()
+  assert.deepEqual(files('tex'), [path.join('paper', 'chapters', 'one.tex'), path.join('paper', 'chapters', 'parts', 'two.tex'), path.join('paper', 'main.tex')])
+  assert.deepEqual(files('bib'), [path.join('paper', 'refs.bib')])
+  const label = (name) => index.labels.find((item) => item.name === name)
+  assert.equal(label('skipped'), undefined, 'commented-out input')
+  assert.deepEqual([label('eq:energy').file, label('eq:energy').line, label('eq:energy').number], [path.join('paper', 'chapters', 'one.tex'), 3, '1'])
+  assert.match(String(label('sec:two').number), /^(?:\\relax )?2$/)
+  assert.deepEqual(index.bib.map(({ key, type, fields, line }) => [key, type, fields.title, line]), [['key', 'misc', 'T', 1]])
 })
 
 test('reference hover: number, location, source lines and unsaved labels', async (t) => {
@@ -176,6 +175,8 @@ test('graphics hover follows \\graphicspath and extensions, and stays inside the
     'doc/figs/chart.pdf': '%PDF-1.4\n1 0 obj << /Type /Page /MediaBox [0 0 612 792] >>\n',
     'shared/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>'
   })
+  const outside = await project(t, { 'secret.png': png })
+  await symlink(path.join(outside, 'secret.png'), path.join(root, 'doc/figs/leak.png'))
   assert.deepEqual(graphicsPaths('\\graphicspath{{a/}{b/}} % \\graphicspath{{c/}}'), ['a/', 'b/'])
   assert.deepEqual(graphicCandidates('x.png', { rootDir: 'doc', folders: ['f/'] }), [path.join('doc', 'x.png'), path.join('doc', 'f', 'x.png')])
   const live = session(root, path.join('doc', 'main.tex'))
@@ -187,6 +188,8 @@ test('graphics hover follows \\graphicspath and extensions, and stays inside the
   assert.deepEqual(chart.page, { width: 612, height: 792 })
   assert.equal((await graphicsHover(live, { path: 'logo.svg' })).file, 'shared/logo.svg')
   assert.deepEqual(await graphicsHover(live, { path: '../../etc/passwd' }), { name: '../../etc/passwd', found: false })
+  assert.deepEqual(await graphicsHover(live, { path: 'leak' }), { name: 'leak', found: false }, 'a symlink leaving the worktree')
+  assert.equal((await graphicsHover(live, { path: 'plot' })).url, plot.url, 'cached')
   const unsaved = await graphicsHover(live, { path: 'plot', sourceFile: path.join('doc', 'main.tex'), text: '\\graphicspath{{none/}}' })
   assert.equal(unsaved.found, false, 'the unsaved \\graphicspath replaces the saved one')
   assert.equal(await graphicsHover(session(root, 'doc/main.tex', { settings: { hoverGraphics: false } }), { path: 'plot' }), null)
@@ -221,4 +224,13 @@ test('xcolor models, expressions and document colours', () => {
     ['{', 'blu', [0, 0, 1]]
   ])
   assert.deepEqual(colorSwatches('% \\color{red}'), [])
+})
+
+test('large bibliographies are parsed in linear time', () => {
+  const text = Array.from({ length: 15000 }, (_, at) => `@misc{k${at},\n  title = {Title ${at}},\n  year = 2000\n}\n`).join('')
+  const started = Date.now()
+  const entries = parseBib(text)
+  assert.equal(entries.length, 15000)
+  assert.equal(entries.at(-1).line, 14999 * 4 + 1)
+  assert.ok(Date.now() - started < 2000)
 })

@@ -10,7 +10,7 @@ export async function resolveInside(root, relative) {
   const target = await realpath(absolute).catch(() => null)
   if (!target || !isInside(root, target)) return null
   const info = await stat(target).catch(() => null)
-  return info?.isFile() ? { path: target, size: info.size } : null
+  return info?.isFile() ? { path: target, size: info.size, mtimeMs: info.mtimeMs } : null
 }
 
 export async function readSource(root, relative, limit = 8 * 1024 * 1024) {

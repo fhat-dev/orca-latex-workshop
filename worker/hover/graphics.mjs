@@ -5,7 +5,10 @@ import path from 'node:path'
 import { maskComments, skipGroup } from '../../editor/features/latex-scan.js'
 import { readSource, resolveInside } from './source.mjs'
 
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
+const CACHE_SIZE = 8
+// Data URLs of recently previewed images, keyed by path, size and modification time.
+const cache = new Map()
 const EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.eps', '.svg', '.gif', '.webp', '.PDF', '.PNG', '.JPG', '.JPEG']
 const TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
 
@@ -76,8 +79,16 @@ export async function previewGraphic(session, { name, sourceFile, text }) {
     const extension = path.extname(file.path).toLowerCase()
     const type = TYPES[extension]
     if (type && file.size <= MAX_IMAGE_BYTES) {
-      const bytes = await readFile(file.path)
-      return { name, found: true, file: relative, size: file.size, url: `data:${type};base64,${bytes.toString('base64')}` }
+      const cacheKey = `${file.path}\0${file.size}\0${file.mtimeMs}`
+      let url = cache.get(cacheKey)
+      if (url === undefined) {
+        url = `data:${type};base64,${(await readFile(file.path)).toString('base64')}`
+        if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value)
+      } else {
+        cache.delete(cacheKey)
+      }
+      cache.set(cacheKey, url)
+      return { name, found: true, file: relative, size: file.size, url }
     }
     const result = { name, found: true, file: relative, size: file.size }
     if (type) return { ...result, message: 'Too large to preview.' }

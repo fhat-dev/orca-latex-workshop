@@ -6,6 +6,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from './files.mjs'
 import { maskComments, parseMacros, skipGroup } from '../editor/features/latex-scan.js'
+import { parseBib } from './hover/bib.mjs'
 
 const MAX_FILES = 500
 const MAX_TEX_BYTES = 4 * 1024 * 1024
@@ -20,10 +21,14 @@ async function readInside(root, absolute, limit) {
   return readFile(target, 'utf8')
 }
 
-function lineAt(text, index) {
+// 1-based line of an offset; offsets must be asked in increasing order.
+function lineCounter(text) {
   let line = 1
-  for (let at = text.indexOf('\n'); at >= 0 && at < index; at = text.indexOf('\n', at + 1)) line += 1
-  return line
+  let at = 0
+  return (index) => {
+    for (; at < index; at += 1) if (text.charCodeAt(at) === 10) line += 1
+    return line
+  }
 }
 
 function candidates(base, name, extension) {
@@ -57,8 +62,9 @@ export async function indexProject({ root, rootFile, signal, auxFile } = {}) {
     const masked = maskComments(text)
     for (const macro of parseMacros(text)) index.macros.push({ ...macro, file })
     const lines = text.split('\n')
+    const lineAt = lineCounter(text)
     for (const match of masked.matchAll(/\\label\s*\{([^{}]+)\}/g)) {
-      const line = lineAt(text, match.index)
+      const line = lineAt(match.index)
       index.labels.push({ name: match[1].trim(), file, line, context: lines[line - 1].trim() })
     }
     const inputs = /\\(?:(input|include|subfile)|(import|subimport|inputfrom|subinputfrom|includefrom|subincludefrom)\s*\{([^{}]*)\})\s*\{([^{}]+)\}/g
@@ -113,71 +119,4 @@ async function readAux(file, signal, depth = 0, numbers = new Map()) {
     if (isInside(path.dirname(file), nested)) await readAux(nested, signal, depth + 1, numbers)
   }
   return numbers
-}
-
-// BibTeX entries: [{ key, type, fields, line }]. @string macros and # concatenation are expanded;
-// @comment and @preamble are skipped. Field names are lower case.
-export function parseBib(text) {
-  const strings = new Map(Object.entries({
-    jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
-    jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December'
-  }))
-  const entries = []
-  const pattern = /@\s*([A-Za-z]+)\s*([{(])/g
-  for (let match; (match = pattern.exec(text));) {
-    const type = match[1].toLowerCase()
-    const open = match.index + match[0].length - 1
-    const end = skipGroup(text, open, match[2], match[2] === '{' ? '}' : ')')
-    if (end < 0) break
-    pattern.lastIndex = end
-    if (type === 'comment' || type === 'preamble') continue
-    const body = text.slice(open + 1, end - 1)
-    let at = 0
-    let key = null
-    if (type !== 'string') {
-      const comma = body.indexOf(',')
-      key = (comma < 0 ? body : body.slice(0, comma)).trim()
-      at = comma < 0 ? body.length : comma + 1
-      if (!key) continue
-    }
-    const fields = {}
-    while (at < body.length) {
-      const name = /^[\s,]*([^\s=,{}"#]+)\s*=\s*/.exec(body.slice(at))
-      if (!name) break
-      at += name[0].length
-      let value = ''
-      for (;;) {
-        at = body.slice(at).search(/\S|$/) + at
-        const char = body[at]
-        if (char === '{') {
-          const close = skipGroup(body, at)
-          if (close < 0) return entries
-          value += body.slice(at + 1, close - 1)
-          at = close
-        } else if (char === '"') {
-          let close = at + 1
-          let depth = 0
-          for (; close < body.length; close += 1) {
-            if (body[close] === '\\') close += 1
-            else if (body[close] === '{') depth += 1
-            else if (body[close] === '}') depth -= 1
-            else if (body[close] === '"' && depth === 0) break
-          }
-          value += body.slice(at + 1, close)
-          at = close + 1
-        } else {
-          const word = /^[^\s,#}]+/.exec(body.slice(at))?.[0] ?? ''
-          value += strings.get(word.toLowerCase()) ?? word
-          at += word.length
-        }
-        const next = /^\s*#\s*/.exec(body.slice(at))
-        if (!next) break
-        at += next[0].length
-      }
-      if (type === 'string') strings.set(name[1].toLowerCase(), value)
-      else fields[name[1].toLowerCase()] = value
-    }
-    if (key !== null) entries.push({ key, type, fields, line: lineAt(text, match.index) })
-  }
-  return entries
 }
