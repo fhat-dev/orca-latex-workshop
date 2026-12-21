@@ -579,6 +579,37 @@
           "equation (numbered)"
         ],
         "default": "equation*"
+      },
+      {
+        "key": "wordCountEnabled",
+        "title": "Word count in status bar",
+        "description": "Count words with texcount for the document open in the LaTeX Review editor and show the total in Orca's status bar.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "wordCountScope",
+        "title": "Word count scope",
+        "description": "Project counts the main document with its \\input and \\include files. File counts only the file open in the editor.",
+        "type": "string",
+        "enum": [
+          "project",
+          "file"
+        ],
+        "enumLabels": [
+          "Project",
+          "File"
+        ],
+        "default": "project"
+      },
+      {
+        "key": "wordCountInterval",
+        "title": "Word count interval (s)",
+        "description": "Count at most this often. Counts follow each build, or this interval when automatic builds are off.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 3600
       }
     ],
     "customEditors": [
@@ -604,11 +635,89 @@
         "id": "build.clean",
         "title": "LaTeX: Clean auxiliary files",
         "when": "workspace"
+      },
+      {
+        "id": "wordCount.show",
+        "title": "LaTeX: Count words",
+        "when": "workspace"
       }
     ],
     "hooks": [
       {
         "event": "editor.save.before"
+      }
+    ],
+    "panels": [
+      {
+        "id": "latex",
+        "title": "LaTeX",
+        "icon": "file-text",
+        "entry": "panels/latex.jsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "word-count",
+        "command": "wordCount.show",
+        "tooltip": "Word count (texcount)"
+      }
+    ],
+    "syntaxes": [
+      {
+        "id": "latex",
+        "title": "LaTeX",
+        "scopeName": "text.tex.latex",
+        "path": "syntaxes/LaTeX.tmLanguage.json",
+        "configuration": "syntaxes/latex-language-configuration.json",
+        "extensions": [
+          ".tex",
+          ".ltx",
+          ".ctx"
+        ]
+      },
+      {
+        "id": "tex",
+        "title": "TeX",
+        "scopeName": "text.tex",
+        "path": "syntaxes/TeX.tmLanguage.json",
+        "configuration": "syntaxes/latex-language-configuration.json",
+        "extensions": [
+          ".sty",
+          ".cls",
+          ".bbx",
+          ".cbx"
+        ]
+      },
+      {
+        "id": "doctex",
+        "title": "DocTeX",
+        "scopeName": "text.tex.doctex",
+        "path": "syntaxes/DocTeX.tmLanguage.json",
+        "configuration": "syntaxes/doctex-language-configuration.json",
+        "extensions": [
+          ".dtx"
+        ]
+      },
+      {
+        "id": "bibtex",
+        "title": "BibTeX",
+        "scopeName": "text.bibtex",
+        "path": "syntaxes/Bibtex.tmLanguage.json",
+        "configuration": "syntaxes/bibtex-language-configuration.json",
+        "extensions": [
+          ".bib"
+        ]
+      },
+      {
+        "id": "bibtex-style",
+        "title": "BibTeX style",
+        "scopeName": "source.bst",
+        "path": "syntaxes/BibTeX-style.tmLanguage.json",
+        "configuration": "syntaxes/bibtex-style-language-configuration.json",
+        "extensions": [
+          ".bst"
+        ]
       }
     ]
   },

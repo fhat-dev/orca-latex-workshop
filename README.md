@@ -40,6 +40,7 @@ Reviewing a paper happens on the PDF, but fixes happen in the `.tex` source. LaT
 - Follow-up replies to the agent in the same thread
 - Comments keep their page, quote and source line, found with SyncTeX
 - pdfLaTeX, XeLaTeX and LuaLaTeX, with or without `latexmk`, and shell escape always off
+- LaTeX, BibTeX and package-file highlighting in Orca's own editor
 
 ## Quick start
 
@@ -108,6 +109,9 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | LaTeX editing shortcuts | On | `Cmd+L` (`Ctrl+L`) chords in the LaTeX Review editor; see **Editing shortcuts** below |
 | Continue lists on Enter | Off | Enter at the end of an `\item` line starts a new `\item`; on an empty `\item` it ends the list |
 | Display math toggle | `equation*` | The environment `Cmd+L M` turns `\[…\]` into: `equation*` (unnumbered) or `equation` (numbered) |
+| Word count in status bar | Off | Shows the `texcount` word count of the document open in the LaTeX Review editor |
+| Word count scope | Project | Project counts the main document with its `\input` and `\include` files; File counts only the open file |
+| Word count interval | 10 s | Counts at most this often |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -259,6 +263,18 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 
 </details>
 
+<details>
+<summary><strong>Highlighting and extras</strong></summary>
+
+- While the plugin is enabled, Orca's own editor highlights `.tex`, `.ltx` and `.ctx` (LaTeX), `.sty`, `.cls`, `.bbx` and `.cbx` (TeX), `.dtx` (DocTeX), `.bib` (BibTeX) and `.bst` (BibTeX style) files, with `%` comments, bracket matching and auto-closing pairs. This covers `.tex` files opened with **Source**; the LaTeX Review editor keeps its own colours. Orca normally colours `.cls` as Apex; disable the plugin to get that back. If Orca's **LaTeX Syntax** plugin is also enabled, either one colours `.tex`, `.ltx` and `.sty`.
+- Code inside `minted` and `lstlisting` stays plain.
+- Turn on **Word count in status bar** to see the word count of the document in the focused LaTeX Review editor. It counts saved files with `texcount` after each build, or every **Word count interval** when automatic builds are off. Hover for text, header and caption words; click, or run **LaTeX: Count words**, to recount and see headers, floats and formulas too. **No texcount** means it isn't installed: add it with your TeX distribution (`tlmgr install texcount`) or set **Extra TeX bin folder**.
+- The **LaTeX** panel in Orca's right sidebar follows the same editor. It shows the main document, the build status with error and warning counts, **Build** and **Count words**, the word count breakdown, and the first 20 diagnostics; click one with a file and line to open it.
+- Under **Package documentation** in that panel, type a package name and choose **Open**, or click one of the packages the document loads (`\usepackage` and `\RequirePackage`, through `\input`, `\include` and `\subfile`). `texdoc` opens its best match in your PDF viewer.
+- **Σ** in the LaTeX Review editor's toolbar opens a strip of math symbols: Greek letters, structures such as `\frac{}{}`, relations, operators, arrows, delimiters and more. Type in the filter to narrow it (`arrow`, `alpha`). Clicking a symbol inserts its command at the cursor; text you selected goes inside its braces. Escape closes it.
+
+</details>
+
 ## What the plugin does on your machine
 
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
@@ -268,6 +284,7 @@ LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as yo
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, or the `bibtex8`, `bibtexu`, `upbibtex` or `pbibtex` a `% !BIB program` comment names, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Your external build command.** Only when you set **External build command**: it runs that program as you, on the build snapshot, with the same tool search path. Whatever it runs, such as `make` reading the project's Makefile, is outside Workshop's shell-escape guard.
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` and `lacheck` on your saved files and `checkcites` on the build output; they only read files. With `tex-fmt` in **Format .tex files on save**, it passes the text you save through `tex-fmt --stdin`. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. With word count on, or when you ask for a count, it runs `texcount` on your saved `.tex` files: the main file and the inputs Workshop finds inside the worktree, each named by the plugin. It never lets `texcount` follow `\input` itself. When you ask for package documentation in the LaTeX panel, it runs `texdoc`, which opens the PDF in your system's viewer. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **External PDF viewer.** Only if you set one, **Show in PDF** runs that program with the arguments you gave, without a shell.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
@@ -281,6 +298,7 @@ Install Node.js with npm, then load your checkout:
 ```sh
 npm ci
 node --test
+orca plugin test .
 orca plugin check . --json
 orca plugin dev load . --json
 ```
@@ -291,6 +309,6 @@ The CodeMirror bundle in `editor/vendor` and the EmbedPDF files in `browser/vend
 
 MIT licensed; see [LICENSE](LICENSE).
 
-The worker's compiler, TeX tool detection, diagnostics, SyncTeX parser and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2) by Shaked M. The editor uses [CodeMirror](https://codemirror.net) ([notices](editor/vendor/NOTICE.txt)). The PDF viewer is [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 without the chunks the review page never loads (its built-in fonts, stamp sheets, inline engine and PDF-form script sandbox) ([notice](browser/vendor/embedpdf/NOTICE.txt)).
+The worker's compiler, TeX tool detection, diagnostics, SyncTeX parser and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2) by Shaked M. Syntax highlighting uses the TextMate grammars of [vscode-latex-basics](https://github.com/jlelong/vscode-latex-basics) (MIT; [details](syntaxes/README.md)), which also power LaTeX Workshop for VS Code. The editor uses [CodeMirror](https://codemirror.net) ([notices](editor/vendor/NOTICE.txt)). The PDF viewer is [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 without the chunks the review page never loads (its built-in fonts, stamp sheets, inline engine and PDF-form script sandbox) ([notice](browser/vendor/embedpdf/NOTICE.txt)).
 
 LaTeX Workshop for Orca is an independent project. It is not affiliated with the LaTeX Workshop extension for Visual Studio Code, or with Orca or Stably.

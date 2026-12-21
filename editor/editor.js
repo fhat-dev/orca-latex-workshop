@@ -10,6 +10,7 @@ import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKe
 import { hoverFeatures } from './features/hover.js'
 import { navigationExtensions, startNavigation } from './features/navigation.js'
 import { latexEditing } from './features/editing.js'
+import { mountMathSymbols } from './features/math-symbols.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -289,7 +290,10 @@ async function updateBuild(force = false) {
   requestInFlight = true
   clearTimeout(pollTimer)
   try {
-    const request = () => orca.plugin.request('review.buildState', { key: entry.key, compile: force, sourceFile: sourceFile ?? null })
+    const request = () => orca.plugin.request('review.buildState', {
+      key: entry.key, compile: force, sourceFile: sourceFile ?? null,
+      presence: { focused: document.hasFocus(), visible: document.visibilityState === 'visible' }
+    })
     let state = await request()
     if (!state) {
       await prepareReview()
@@ -418,6 +422,7 @@ async function startEditor() {
   })
   sourceView = view
   startNavigation(view, navigation)
+  mountMathSymbols({ button: $('math-symbols'), before: $('editor'), getView: () => sourceView })
   orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
   doc.onReplace((text) => {
     // An accepted proposal can change only line endings. Adopt them, or the next keystroke

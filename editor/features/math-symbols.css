@@ -1,0 +1,31 @@
+.math-symbols {
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 6px 10px 10px;
+  border-bottom: 1px solid var(--orca-border, GrayText);
+  background: var(--orca-card, Canvas);
+}
+.math-symbols-heading { display: flex; gap: 8px; align-items: center; position: sticky; top: -6px; padding: 6px 0; background: inherit; }
+.math-symbols-heading input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--orca-border, GrayText);
+  color: inherit;
+  background: var(--orca-background, Canvas);
+}
+.math-symbols-group h3 { margin: 8px 0 4px; font-size: 11px; font-weight: 600; color: var(--orca-muted-foreground, GrayText); }
+.math-symbols-grid { display: flex; flex-wrap: wrap; gap: 3px; }
+.math-symbols-grid button {
+  min-width: 32px;
+  height: 30px;
+  padding: 0 6px;
+  font-size: 15px;
+  line-height: 1;
+  background: var(--orca-background, Canvas);
+}
+.math-symbols-grid button:hover { background: var(--orca-muted, ButtonFace); }
+.math-symbols :is(button, input):focus-visible { outline: 2px solid var(--orca-ring, Highlight); outline-offset: 1px; }
+.icon-math { font-size: 15px; line-height: 1; }

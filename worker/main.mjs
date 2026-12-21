@@ -8,6 +8,7 @@ import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { registerFormatHooks } from './format/hooks.mjs'
 import { registerLintRequests } from './lint/fix.mjs'
+import { registerExtras } from './extras/index.mjs'
 import { git, isInside } from './files.mjs'
 import { notifyBuild } from './log/notify.mjs'
 import { registerPdfSynctex } from './pdf-synctex.mjs'
@@ -41,6 +42,7 @@ export default async function activate(orca) {
   await settingsUpdate
 
   const formatHooks = registerFormatHooks(orca, () => settings)
+  const extras = registerExtras(orca, { sessions, getSettings: () => settings, openSource })
 
   async function workspace(id) {
     const { workspaces } = await orca.host.call('workspace.list')
@@ -121,10 +123,11 @@ export default async function activate(orca) {
     return { key, url }
   })
 
-  orca.panels.handle('review.buildState', async ({ key, compile, sourceFile }) => {
+  orca.panels.handle('review.buildState', async ({ key, compile, sourceFile, presence }) => {
     const entry = await sessions.get(key)
     if (!entry) return null
     entry.session.touch()
+    extras.noteActivity(key, entry.session, sourceFile, presence)
     if (compile) entry.session.schedule(0)
     return {
       ...entry.session.buildState(),
@@ -176,6 +179,7 @@ export default async function activate(orca) {
   close = async () => {
     settingsSubscription.dispose()
     formatHooks.dispose()
+    extras.dispose()
     for (const result of await Promise.allSettled(sessions.values())) {
       if (result.status === 'fulfilled') result.value.session.close()
     }
