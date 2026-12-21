@@ -332,3 +332,11 @@ test('lacheck report becomes lint issues', async (t) => {
   const lint = await startLint({ settings: { lintLacheck: true }, workspace: { path: directory }, root: 'main.tex' }).finish(null)
   assert.ok(lint.issues.some((issue) => issue.source === 'lacheck' && issue.file === 'main.tex' && issue.line === 3), JSON.stringify(lint))
 })
+
+test('a tool installed after a failed search is found without a reload', { skip: isWindows }, async (t) => {
+  const directory = await tempDir(t)
+  const bin = path.join(directory, 'bin')
+  assert.equal((await findTool('orca-lint-late-tool', bin)).path, null)
+  await fakeTool(directory, 'orca-lint-late-tool', 'process.exit(0)')
+  assert.equal((await findTool('orca-lint-late-tool', bin)).path, path.join(bin, 'orca-lint-late-tool'))
+})

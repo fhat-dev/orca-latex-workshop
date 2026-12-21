@@ -20,7 +20,10 @@ export function extraBinDir(settings = {}) {
 
 const cache = new Map()
 
-/** Absolute path of `name`, or null. Remembered per search folder; `fresh` searches again. */
+/**
+ * { path, dirs }: the absolute path of `name`, or null. A found tool is remembered per search
+ * folder; a missing one is searched for again next time, so installing it needs no reload.
+ */
 export async function findTool(name, extraDir = '', { fresh = false } = {}) {
   const key = `${extraDir}\0${name}`
   if (fresh || !cache.has(key)) {
@@ -37,6 +40,7 @@ export async function findTool(name, extraDir = '', { fresh = false } = {}) {
           }
         }
       }
+      cache.delete(key)
       return { path: null, dirs }
     })())
   }
