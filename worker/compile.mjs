@@ -230,17 +230,19 @@ async function compileOnce(options, format) {
         const aux = await readIfExists(path.join(outDir, `${base}.aux`))
         let bibTool = null
         let bibArgs = []
+        // BibTeX and Biber would read a name starting with a dash as an option.
+        const bibBase = base.startsWith('-') ? './' + base : base
         if (await exists(bcf)) {
           bibTool = 'biber'
-          bibArgs = [`--input-directory=${dir}`, `--output-directory=${outDir}`, base]
+          bibArgs = [`--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase]
         } else if (/\\bibdata\{/.test(aux)) {
           bibTool = 'bibtex'
-          bibArgs = [base]
+          bibArgs = [bibBase]
         }
         // A % !BIB program comment picks the tool; % !BIB options come before Workshop's own.
         if (bibTool && options.bib?.program) {
           bibTool = options.bib.program
-          bibArgs = bibTool === 'biber' ? [`--input-directory=${dir}`, `--output-directory=${outDir}`, base] : [base]
+          bibArgs = bibTool === 'biber' ? [`--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase] : [bibBase]
         }
         if (bibTool && options.bib?.args) bibArgs = [...options.bib.args, ...bibArgs]
         if (bibTool) {

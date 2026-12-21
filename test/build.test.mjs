@@ -473,3 +473,34 @@ test('build commands act only on the focused worktree', async (t) => {
   assert.equal(await commands['build.stop'](), 'Cancelled a scheduled LaTeX build.')
   assert.equal(await commands['build.clean'](), 'Removed 1 auxiliary file.')
 })
+
+test('a root named like an option still gets its bibliography', async (t) => {
+  const { parseMagic } = await import('../worker/magic.mjs')
+  assert.equal(parseMagic('% !TEX options = -jobname=-x\n').jobname, null)
+  assert.equal(parseMagic('% !TEX options = -jobname=a-x\n').jobname, 'a-x')
+  // Options without a program are ignored, so they do not bypass latexmk either.
+  assert.equal(parseMagic('% !BIB options = --quiet\n').hasBib, false)
+  assert.deepEqual(parseMagic('% !BIB program = bibtexu\n% !BIB options = --terse -M 2\n').bibOptions, ['-M', '2'])
+  assert.deepEqual(parseMagic('% !BIB program = bibtex8\n% !BIB options = --min-crossrefs=2 --min_crossrefs=2\n').bibOptions, ['--min_crossrefs=2'])
+
+  const { detectTools } = await import('../worker/tools.mjs')
+  const { tools } = await detectTools()
+  if (!tools.pdflatex || !tools.bibtex || !tools.biber) return t.skip('pdfLaTeX, BibTeX and Biber required')
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-dash-bib-')
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'refs.bib'), '@book{knuth, author = {Donald Knuth}, title = {The TeXbook}, year = {1984}}\n')
+  const documents = {
+    bibtex: '\\documentclass{article}\n\\begin{document}\\cite{knuth}\\bibliographystyle{plain}\\bibliography{refs}\\end{document}\n',
+    biber: '\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\\addbibresource{refs.bib}\n\\begin{document}\\cite{knuth}\\printbibliography\\end{document}\n'
+  }
+  for (const [tool, text] of Object.entries(documents)) {
+    await writeFile(path.join(source, '-x.tex'), text)
+    const result = await buildSnapshot(path.join(directory, 'builds'), source, '-x.tex', undefined, { engine: 'pdflatex', useLatexmk: false })
+    assert.ok(result.revision, `${tool}: ${result.error}`)
+    assert.ok(!result.issues.some((issue) => /failed/.test(issue.message)), `${tool}: ${JSON.stringify(result.issues)}`)
+    const bbl = await readFile(path.join(path.dirname(result.revision.pdf), '-x.bbl'), 'utf8')
+    assert.match(bbl, /knuth/i, tool)
+  }
+})

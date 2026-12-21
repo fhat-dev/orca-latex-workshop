@@ -29,8 +29,10 @@ const BIBTEX_OPTIONS = new Map([['min-crossrefs', true], ['terse', false]])
 const BIB_OPTIONS_BY_PROGRAM = {
   biber: BIBER_OPTIONS,
   bibtex: BIBTEX_OPTIONS,
-  bibtexu: BIBTEX_OPTIONS,
-  bibtex8: new Map([...BIBTEX_OPTIONS, ['W', false], ['wolfgang', false], ['7', false], ['traditional', false],
+  // bibtex8 and bibtexu have their own options (-M/--min_crossrefs, no --terse).
+  bibtexu: new Map([['W', false], ['wolfgang', false], ['s', false], ['statistics', false], ['M', true],
+    ['min_crossrefs', true], ['B', false], ['big', false], ['H', false], ['huge', false]]),
+  bibtex8: new Map([['W', false], ['wolfgang', false], ['7', false], ['traditional', false],
     ['8', false], ['8bit', false], ['c', true], ['csfile', true], ['s', false], ['statistics', false],
     ['M', true], ['min_crossrefs', true], ['B', false], ['big', false], ['H', false], ['huge', false]]),
   upbibtex: new Map([...BIBTEX_OPTIONS, ['kanji', true], ['guess-input-enc', false], ['no-guess-input-enc', false]]),
@@ -120,7 +122,8 @@ export function parseMagic(text) {
   const texOptions = []
   for (const arg of tex.kept) {
     const match = /^--?jobname=(.+)$/.exec(arg)
-    if (match && /^[\w.+-]+$/.test(match[1])) jobname = match[1]
+    // A jobname starting with a dash would read as an option to BibTeX and Biber.
+    if (match && /^[\w.+][\w.+-]*$/.test(match[1])) jobname = match[1]
     else if (match) tex.dropped.push(arg)
     else texOptions.push(arg)
   }
@@ -141,7 +144,8 @@ export function parseMagic(text) {
     jobname,
     bibProgram,
     bibOptions: bib.kept,
-    hasBib: Boolean(program || bibMatch),
+    // % !BIB options alone are ignored (see the warning), so they leave latexmk in charge.
+    hasBib: Boolean(bibProgram),
     warnings
   }
 }
