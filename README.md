@@ -87,7 +87,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 <details>
 <summary><strong>Editing shortcuts</strong></summary>
 
-These work in the LaTeX Review editor only; Orca's built-in editor does not let plugins edit text. Press `Cmd+L` (`Ctrl+L` on Windows and Linux), release, then the second key, with or without `Cmd`/`Ctrl`. They follow the VS Code LaTeX Workshop extension.
+These work in the LaTeX Review editor only; Orca's built-in editor does not let plugins edit text. Press `Cmd+L` (`Ctrl+L` on Windows and Linux), release, then the second key, with or without `Cmd`/`Ctrl` (`M` and `H` only without, since `Cmd+M` and `Cmd+H` minimise and hide apps on macOS). A second key that isn't listed does nothing. They follow the VS Code LaTeX Workshop extension.
 
 | Keys | Action |
 | --- | --- |
@@ -102,7 +102,7 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 | `Cmd+L Shift+B` | Toggle `\mathbb` |
 | `Cmd+L M` | Toggle the display math around the cursor between `\[…\]` and `equation*` (see **Display math toggle**); `equation` and `displaymath` also become `\[…\]` |
 | `Cmd+L A` | Select the content of the environment around the cursor; press again for the whole environment, then the enclosing one |
-| `Cmd+L H` | Select the section around the cursor, from its heading to the next heading of the same level; press again for the enclosing section |
+| `Cmd+L H` | Select the section around the cursor, from its heading to the next heading of the same or a higher level; press again for the enclosing section |
 | `Cmd+L [`, `Cmd+L ]` | Promote or demote the sectioning commands on the selected lines (`\part` … `\subparagraph`), keeping `*` and short titles |
 | `Cmd+L D` | Select the names in both `\begin{…}` and `\end{…}` of the environment around the cursor, to rename them together |
 | `Cmd+L O` | Add `% !TEX root = …` pointing to the review's main document at the top of this file, or update the one there |
