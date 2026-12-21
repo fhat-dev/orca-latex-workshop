@@ -278,8 +278,7 @@ async function compileOnce(options, format) {
   for (const step of steps) {
     if (step.missing) {
       continue // reported as a requirement below
-    } else if (/^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool) && step.code !== 0) {
-    } else if ((step.tool === 'bibtex' || step.tool === 'biber') && step.code !== 0 &&
+    } else if (/^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool) && step.code !== 0 &&
         !bibliography.some((issue) => issue.severity === 'error')) {
       const detail = (step.output ?? '').split('\n').filter((line) => /error|ERROR|I couldn't|I found no/.test(line)).slice(0, 5).join(' ')
       issues.unshift({ severity: 'warning', file: null, line: null, message: `${step.tool} failed${detail ? `: ${detail}` : '.'}` })

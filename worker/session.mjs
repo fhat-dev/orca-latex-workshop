@@ -117,7 +117,7 @@ export class Session {
       status: this.status, completedStatus: this.completedStatus ?? null,
       buildNumber: this.buildNumber, durationMs: this.durationMs ?? null,
       issues: this.issues, error: this.error ?? null, logTail: this.logTail ?? '',
-      stopped: Boolean(this.stopped)
+      stopped: Boolean(this.stopped),
       lint: this.lint ?? null
     }
   }

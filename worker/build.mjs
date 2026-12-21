@@ -49,26 +49,21 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       await writeFile(root, stdout)
     }
     const extra = searchPaths(buildSearchPaths, snapshot)
+    const logFilter = issueFilter(settings)
     const magic = buildMagicOptions && !buildExternalCommand.trim() ? await readMagic(root) : null
     const compile = () => buildExternalCommand.trim()
       ? runExternalBuild({
-        command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, searchPaths: extra.dirs, signal
+        command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, searchPaths: extra.dirs, signal, keepIssue: logFilter.keep
       })
       : compileDocument({
         root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output,
         // As in LaTeX Workshop, % !BIB comments bypass latexmk, which picks its own tool.
         useLatexmk: useLatexmk && !magic?.hasBib,
-        shellEscape: false, trustProjectLatexmkrc: false, signal, searchPaths: extra.dirs,
+        shellEscape: false, trustProjectLatexmkrc: false, signal, searchPaths: extra.dirs, keepIssue: logFilter.keep,
         ...magicCompileOptions(magic)
       })
     const run = await retryClean(await compile(), { snapshotRoot: root, output, settings, signal, compile })
     for (const message of [...extra.warnings, ...(magic?.warnings ?? [])].reverse()) run.issues.unshift({ severity: 'warning', file: null, line: null, message })
-    const issues = run.issues.slice(0, 100).map((issue) => {
-    const logFilter = issueFilter(settings)
-    const run = await compileDocument({
-      root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output, useLatexmk,
-      shellEscape: false, trustProjectLatexmkrc: false, signal, keepIssue: logFilter.keep
-    })
     const issues = sortIssues([...logFilter.problems, ...run.issues]).slice(0, 100).map((issue) => {
       if (!issue.file) return issue
       const absolute = path.resolve(path.dirname(root), issue.file)
