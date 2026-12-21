@@ -103,6 +103,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Preview citations on hover | On | Shows the bibliography entry of a `\cite` key |
 | Preview images on hover | On | Shows the image an `\includegraphics` names |
 | Show colour swatches | Off | Draws a small square before xcolor colours |
+| Show figures and tables in the outline | On | Lists figures and tables under their sections in the outline |
+| Fold sections and environments | On | Shows fold arrows for sections, environments and `% region` blocks in LaTeX Review |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -174,6 +176,14 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Labels and `\graphicspath` typed in the open file count before you save. Other files, including `.bib` files, are read from disk.
 - Turn each preview off under **Preview references on hover**, **Preview citations on hover** and **Preview images on hover** in the plugin settings.
 - Turn on **Show colour swatches** to see a small square before xcolor colours: `\definecolor` and `\colorlet`, `\color`, `\textcolor`, `\colorbox` and similar, in the `HTML`, `rgb`, `RGB`, `gray` and `cmyk` models, xcolor's base names and mixes such as `red!30!blue`. Colours defined in the open file are recognised.
+<summary><strong>Outline and navigation</strong></summary>
+
+- Click **Outline** in the editor toolbar to show the document's sections, figures and tables, including those in files pulled in with `\input`, `\include`, `\subfile` or `\import`. Numbers come from the last successful build. The section holding the cursor is highlighted.
+- Type in **Filter outline** to find a section, caption or label anywhere in the project. Click a row to jump to it; a row in another file opens that file in LaTeX Review at the line.
+- Press **F12**, or Cmd-click (Ctrl-click on Windows and Linux), on a `\ref`, `\cite`, `\input` or `\includegraphics` argument or on a macro name to go to its `\label`, bibliography entry, file or `\newcommand`. Orca opens `.bib` and image files without a line, so the editor shows the line to look for.
+- Fold arrows in the gutter fold sections, environments and `% region` … `% endregion` blocks. **Cmd-Alt-[** and **Cmd-Alt-]** (Ctrl-Shift-[ and Ctrl-Shift-] on Windows and Linux) fold and unfold at the cursor.
+- **Ctrl-Shift-Cmd-→** (Shift-Alt-→ on Windows and Linux) grows the selection to the enclosing word, brace group, math, environment body, environment and section; **Ctrl-Shift-Cmd-←** (Shift-Alt-←) steps back.
+- The outline and go to definition read saved files, plus the unsaved text of the file you are editing.
 
 </details>
 

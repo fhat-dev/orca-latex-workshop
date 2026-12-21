@@ -12,6 +12,7 @@ import { git, isInside } from './files.mjs'
 import { notifyBuild } from './log/notify.mjs'
 import { registerPdfSynctex } from './pdf-synctex.mjs'
 import { registerHover } from './hover/index.mjs'
+import { registerNavigation } from './navigation/register.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
 
@@ -170,6 +171,7 @@ export default async function activate(orca) {
 
   registerBuildFeatures(orca, { sessions: () => sessions })
   registerPdfSynctex(orca, { sessions })
+  registerNavigation(orca, { sessions, openSource })
 
   close = async () => {
     settingsSubscription.dispose()

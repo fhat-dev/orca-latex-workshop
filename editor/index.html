@@ -22,6 +22,8 @@
     <div class="toolbar-actions">
       <button id="show-in-pdf" class="icon-button" type="button" aria-label="Show in PDF" title="Show in PDF" aria-keyshortcuts="Meta+Alt+J Control+Alt+J" disabled>
         <span class="icon-sync" aria-hidden="true"></span>
+      <button id="toggle-outline" class="icon-button" type="button" aria-label="Outline" title="Outline" aria-controls="outline" aria-expanded="false">
+        <span class="icon-outline" aria-hidden="true"></span>
       </button>
       <button id="open-browser" class="icon-button" type="button" aria-label="Open in browser" title="Open in browser" disabled>
         <span class="icon-open" aria-hidden="true"></span>
@@ -84,7 +86,14 @@
       <p id="diagnosis-picker-status" role="status"></p>
     </form>
   </dialog>
-  <main id="editor"></main>
+  <div class="editor-row">
+    <aside id="outline" aria-label="Document outline" hidden>
+      <input id="outline-filter" type="search" placeholder="Filter outline" aria-label="Filter outline" autocomplete="off" spellcheck="false">
+      <ul id="outline-items" aria-label="Sections, figures and tables"></ul>
+      <p id="outline-status" role="status">Loading…</p>
+    </aside>
+    <main id="editor"></main>
+  </div>
   <script type="module" src="./editor.js"></script>
 </body>
 </html>

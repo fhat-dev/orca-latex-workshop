@@ -8,6 +8,7 @@ import { issueLabel, openableLocation, renderLog as renderRawLog } from './featu
 import { renderLint } from './features/lint-log.js'
 import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKeymap } from './features/synctex.js'
 import { hoverFeatures } from './features/hover.js'
+import { navigationExtensions, startNavigation } from './features/navigation.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -367,6 +368,13 @@ window.addEventListener('pagehide', () => {
   clearTimeout(discoveryTimer)
 }, { once: true })
 
+const navigation = {
+  context: () => entry ? { key: entry.key, sourceFile } : null,
+  jump: jumpToLine,
+  feedback: (message) => { feedback.textContent = message },
+  buildNumber: () => buildNumber
+}
+
 async function startEditor() {
   const doc = await orca.document.session({ debounceMs: 100 })
   const themeSlot = new Compartment()
@@ -399,6 +407,7 @@ async function startEditor() {
           enabled: () => orca.settings.get('completeEnabled')
         }),
         hoverFeatures({ key: () => entry?.key, file: () => sourceFile }),
+        EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }), navigationExtensions(navigation),
         EditorView.updateListener.of(({ docChanged, state }) => {
           if (docChanged && !replacing) doc.change(state.sliceDoc())
         })
@@ -406,6 +415,7 @@ async function startEditor() {
     })
   })
   sourceView = view
+  startNavigation(view, navigation)
   orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
   doc.onReplace((text) => {
     // An accepted proposal can change only line endings. Adopt them, or the next keystroke
