@@ -111,7 +111,10 @@ export async function followForwardSync({ state, current, pinned, busy, feedback
   }
   // Wait for the live revision to load, unless the target is too old to matter.
   if (current?.revision !== target.revision) {
-    if (stale) seenTarget = target.id
+    if (stale) {
+      seenTarget = target.id
+      if (waitingTarget === target.id) feedback('Show in PDF timed out. Press it again.')
+    }
     // The page does not load a new PDF while text is selected: say so once.
     else if (waitingTarget !== target.id && current?.scope.get('selection').hasSelection()) {
       waitingTarget = target.id

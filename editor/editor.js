@@ -2,7 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
-import { cursorLine, describeForward, forwardSync, synctexKeymap } from './features/synctex.js'
+import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKeymap } from './features/synctex.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -138,8 +138,7 @@ function renderBuild(state) {
   compile.disabled = !entry || state.status === 'building'
   showBuildStatus(state.status, state.durationMs)
   if (buildNumber !== state.buildNumber && state.buildNumber) {
-    // Only the tab in view follows the build, so a background tab never moves the PDF.
-    if (buildNumber && state.completedStatus === 'ready' && !document.hidden && document.hasFocus()) void showInPdf(true)
+    if (buildNumber && state.completedStatus === 'ready') void showInPdf(true)
     buildNumber = state.buildNumber
     renderLog(state)
   }
@@ -228,6 +227,8 @@ diagnosisForm.addEventListener('submit', (event) => {
 $('cancel-diagnosis').addEventListener('click', () => diagnosisPicker.close())
 diagnosisPicker.addEventListener('close', () => diagnose.focus())
 
+const focusTracker = createFocusTracker((name, input) => orca.plugin.request(name, input), () => entry?.key)
+
 async function showInPdf(auto = false) {
   const button = $('show-in-pdf')
   if (!entry || !sourceFile || !sourceView) {
@@ -236,7 +237,7 @@ async function showInPdf(auto = false) {
   }
   try {
     const result = await forwardSync((name, input) => orca.plugin.request(name, input), {
-      key: entry.key, file: sourceFile, line: cursorLine(sourceView), auto
+      key: entry.key, file: sourceFile, line: cursorLine(sourceView), auto, tab: focusTracker.tab
     })
     if (result.skipped) return
     const message = describeForward(result)
@@ -259,6 +260,7 @@ async function prepareReview() {
   compile.disabled = false
   openBrowser.disabled = opening
   $('show-in-pdf').disabled = !sourceFile
+  if (document.hasFocus()) focusTracker.report()
 }
 
 async function updateBuild(force = false) {

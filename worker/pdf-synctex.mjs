@@ -8,7 +8,7 @@ import path from 'node:path'
 import { isInside } from './files.mjs'
 
 const PREVIEW_TTL_MS = 90_000
-const FRESH_MS = 3_000
+const FRESH_MS = 10_000
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 async function readLines(file) {
@@ -57,6 +57,8 @@ export async function inverseSync(session, input, openSource) {
   const source = { file, line }
   return { ...await openSource(session.workspace, source), source, approximate }
 }
+
+const validTab = (tab) => typeof tab === 'string' && /^[\w-]{1,64}$/.test(tab)
 
 /** Whether `file` names a .tex file inside the worktree, relative to it. */
 const relativeTex = (file) => typeof file === 'string' && /\.tex$/i.test(file) && !path.isAbsolute(file) &&
@@ -126,8 +128,11 @@ export async function openExternalViewer(session, revision, { file, line, page }
  * reports how many browser previews are open to show it. With `auto` (after a build) it only
  * runs when the after-build setting is on.
  */
-export async function forwardSync(session, { file, line, auto = false } = {}, run = launch) {
+export async function forwardSync(session, { file, line, auto = false, tab } = {}, run = launch) {
   if (auto && session.settings?.synctexAfterBuild !== true) return { skipped: true }
+  // After a build, only the LaTeX Review tab the user worked in last moves the PDF.
+  if (auto && session.synctexFocusTab && tab !== session.synctexFocusTab) return { skipped: true }
+  if (!auto && validTab(tab)) session.synctexFocusTab = tab
   if (!relativeTex(file) || !Number.isSafeInteger(line) || line < 1) {
     throw new Error('Open a .tex file of this worktree to find it in the PDF.')
   }
@@ -143,7 +148,8 @@ export async function forwardSync(session, { file, line, auto = false } = {}, ru
   if (!point?.boxes.length) throw new Error(`SyncTeX did not find ${file} in the latest PDF.`)
   session.synctexTarget = { id: randomUUID(), revision: revision.id, page: point.page, boxes: point.boxes, at: Date.now() }
   const now = Date.now()
-  // A browser review polls every 750 ms and its entry expires 90 s after the last poll.
+  // A browser review polls about every second (slower while a PDF loads or the tab is in the
+  // background), and its entry expires 90 s after the last poll.
   const viewers = [...(session.previews?.values() ?? [])].filter((preview) => preview.expires > now + PREVIEW_TTL_MS - FRESH_MS).length
   const result = { page: point.page, viewers }
   // Only on request: an external viewer usually takes the focus.
@@ -205,10 +211,17 @@ export function pdfState(session) {
 
 /** Panel requests for the LaTeX Review editor. `sessions` maps a review key to `Promise<{ session }>`. */
 export function registerPdfSynctex(orca, { sessions }) {
-  orca.panels.handle('synctex.forward', async ({ key, file, line, auto } = {}) => {
+  orca.panels.handle('synctex.forward', async ({ key, file, line, auto, tab } = {}) => {
     const entry = await sessions.get(key)
     if (!entry) throw new Error('The review session expired. Compile again.')
     entry.session.touch()
-    return forwardSync(entry.session, { file, line, auto: auto === true })
+    return forwardSync(entry.session, { file, line, auto: auto === true, tab })
+  })
+  // Each LaTeX Review tab reports when it takes the focus; the newest one follows builds.
+  orca.panels.handle('synctex.focus', async ({ key, tab } = {}) => {
+    const entry = await sessions.get(key)
+    if (!entry || !validTab(tab)) return { ok: false }
+    entry.session.synctexFocusTab = tab
+    return { ok: true }
   })
 }

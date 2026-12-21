@@ -150,7 +150,7 @@ test('forward SyncTeX stores a browser target for the latest PDF', async (t) => 
   const file = path.join('chapters', 'one.tex')
   await assert.rejects(forwardSync(session, { file, line: 2 }), /Compile the document first/)
   session.latest = revision
-  // Fresh: polled within 3 s (entries expire 90 s after a poll). Stale: a tab closed a minute ago.
+  // Fresh: polled within 10 s (entries expire 90 s after a poll). Stale: a tab closed a minute ago.
   session.previews = new Map([['a', { expires: Date.now() + 89_000 }], ['b', { expires: Date.now() + 30_000 }], ['c', { expires: Date.now() - 1 }]])
 
   const result = await forwardSync(session, { file, line: 2 })
@@ -198,6 +198,19 @@ test('the editor reaches forward SyncTeX through a panel request', async (t) => 
   assert.equal((await forward({ key: 'k', file: 'main.tex', line: 3 })).page, 1)
   assert.equal(touched, 1)
   assert.deepEqual(await forward({ key: 'k', file: 'main.tex', line: 3, auto: 'yes' }), { page: 1, viewers: 0 })
+
+  // After a build, only the tab that last took the focus (or asked by hand) moves the PDF.
+  session.settings = { synctexAfterBuild: true }
+  const focus = handlers.get('synctex.focus')
+  assert.deepEqual(await focus({ key: 'k', tab: 'tab-a' }), { ok: true })
+  assert.deepEqual(await focus({ key: 'k', tab: '../bad tab' }), { ok: false })
+  assert.deepEqual(await focus({ key: 'gone', tab: 'tab-b' }), { ok: false })
+  assert.equal(session.synctexFocusTab, 'tab-a')
+  assert.deepEqual(await forward({ key: 'k', file: 'main.tex', line: 3, auto: true, tab: 'tab-b' }), { skipped: true })
+  assert.equal((await forward({ key: 'k', file: 'main.tex', line: 3, auto: true, tab: 'tab-a' })).page, 1)
+  await forward({ key: 'k', file: 'main.tex', line: 3, tab: 'tab-b' })
+  assert.equal(session.synctexFocusTab, 'tab-b')
+  assert.deepEqual(await forward({ key: 'k', file: 'main.tex', line: 3, auto: true, tab: 'tab-a' }), { skipped: true })
   await assert.rejects(forward({ key: 'gone', file: 'main.tex', line: 3 }), /session expired/)
 })
 
@@ -374,6 +387,7 @@ test('the browser follows Show in PDF targets only when it can show them', async
   await follow({ pdfSync: { target: target('t6', 'r3'), indicator: true } }, view.current)
   assert.deepEqual(messages, ['Clear the PDF selection to follow Show in PDF.'])
   await follow({ pdfSync: { target: target('t6', 'r3', 60_000), indicator: true } }, view.current)
+  assert.equal(messages.at(-1), 'Show in PDF timed out. Press it again.')
   view = page('r3')
   await follow({ pdfSync: { target: target('t6', 'r3', 60_000), indicator: true } }, view.current)
   assert.deepEqual(view.calls, [], 'a stale target is not followed later')

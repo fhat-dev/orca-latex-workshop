@@ -23,6 +23,20 @@ export function describeForward(result) {
  * Asks the worker to show `file:line` in the browser PDF. `auto` marks the after-build call,
  * which the worker ignores unless that setting is on.
  */
-export function forwardSync(request, { key, file, line, auto = false }) {
-  return request('synctex.forward', { key, file, line, auto })
+export function forwardSync(request, { key, file, line, auto = false, tab }) {
+  return request('synctex.forward', { key, file, line, auto, tab })
+}
+
+/**
+ * Tells the worker which LaTeX Review tab the user is working in, so that after a build only
+ * that tab moves the PDF, even when the build finishes while the user watches the browser.
+ */
+export function createFocusTracker(request, getKey) {
+  const tab = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)
+  function report() {
+    const key = getKey()
+    if (key) void request('synctex.focus', { key, tab }).catch(() => {})
+  }
+  window.addEventListener('focus', report)
+  return { tab, report }
 }
