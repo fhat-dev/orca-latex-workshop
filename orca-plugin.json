@@ -87,6 +87,13 @@
         "maxLength": 500
       }
     ],
+    "syntaxes": [
+      { "id": "latex", "title": "LaTeX", "scopeName": "text.tex.latex", "path": "syntaxes/LaTeX.tmLanguage.json", "configuration": "syntaxes/latex-language-configuration.json", "extensions": [".tex", ".ltx", ".ctx"] },
+      { "id": "tex", "title": "TeX", "scopeName": "text.tex", "path": "syntaxes/TeX.tmLanguage.json", "configuration": "syntaxes/latex-language-configuration.json", "extensions": [".sty", ".cls", ".bbx", ".cbx"] },
+      { "id": "doctex", "title": "DocTeX", "scopeName": "text.tex.doctex", "path": "syntaxes/DocTeX.tmLanguage.json", "configuration": "syntaxes/doctex-language-configuration.json", "extensions": [".dtx"] },
+      { "id": "bibtex", "title": "BibTeX", "scopeName": "text.bibtex", "path": "syntaxes/Bibtex.tmLanguage.json", "configuration": "syntaxes/bibtex-language-configuration.json", "extensions": [".bib"] },
+      { "id": "bibtex-style", "title": "BibTeX style", "scopeName": "source.bst", "path": "syntaxes/BibTeX-style.tmLanguage.json", "configuration": "syntaxes/bibtex-style-language-configuration.json", "extensions": [".bst"] }
+    ],
     "customEditors": [
       {
         "id": "review",

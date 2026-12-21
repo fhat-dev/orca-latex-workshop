@@ -40,6 +40,7 @@ Reviewing a paper happens on the PDF, but fixes happen in the `.tex` source. LaT
 - Follow-up replies to the agent in the same thread
 - Comments keep their page, quote and source line, found with SyncTeX
 - pdfLaTeX, XeLaTeX and LuaLaTeX, with or without `latexmk`, and shell escape always off
+- LaTeX, BibTeX and package-file highlighting in Orca's own editor
 
 ## Quick start
 
@@ -125,6 +126,14 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 </details>
 
+<details>
+<summary><strong>Highlighting and extras</strong></summary>
+
+- While the plugin is enabled, Orca's own editor highlights `.tex`, `.ltx` and `.ctx` (LaTeX), `.sty`, `.cls`, `.bbx` and `.cbx` (TeX), `.dtx` (DocTeX), `.bib` (BibTeX) and `.bst` (BibTeX style) files, with `%` comments, bracket matching and auto-closing pairs. This covers `.tex` files opened with **Source**; the LaTeX Review editor keeps its own colours. Orca normally colours `.cls` as Apex; disable the plugin to get that back.
+- Code inside `minted` and `lstlisting` stays plain.
+
+</details>
+
 ## What the plugin does on your machine
 
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
@@ -152,6 +161,6 @@ The CodeMirror bundle in `editor/vendor` and the EmbedPDF files in `browser/vend
 
 MIT licensed; see [LICENSE](LICENSE).
 
-The worker's compiler, TeX tool detection, diagnostics, SyncTeX parser and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2) by Shaked M. The editor uses [CodeMirror](https://codemirror.net) ([notices](editor/vendor/NOTICE.txt)). The PDF viewer is [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 without the chunks the review page never loads (its built-in fonts, stamp sheets, inline engine and PDF-form script sandbox) ([notice](browser/vendor/embedpdf/NOTICE.txt)).
+The worker's compiler, TeX tool detection, diagnostics, SyncTeX parser and CodeMirror bundle derive from [orca-latex-preview at a83c156](https://github.com/shakedm100/orca-latex-preview/tree/a83c1565913d735cff2e1312ebdbfdb6b4d98ca2) by Shaked M. Syntax highlighting uses the TextMate grammars of [vscode-latex-basics](https://github.com/jlelong/vscode-latex-basics) (MIT; [details](syntaxes/README.md)), which also power LaTeX Workshop for VS Code. The editor uses [CodeMirror](https://codemirror.net) ([notices](editor/vendor/NOTICE.txt)). The PDF viewer is [EmbedPDF](https://www.npmjs.com/package/@embedpdf/viewer), copied unmodified under Apache-2.0 without the chunks the review page never loads (its built-in fonts, stamp sheets, inline engine and PDF-form script sandbox) ([notice](browser/vendor/embedpdf/NOTICE.txt)).
 
 LaTeX Workshop for Orca is an independent project. It is not affiliated with the LaTeX Workshop extension for Visual Studio Code, or with Orca or Stably.
