@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
+import { registerExtras } from './extras/index.mjs'
 import { git, isInside } from './files.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
@@ -31,6 +32,8 @@ export default async function activate(orca) {
   })
   settingsUpdate = settingsUpdate.then(refreshSettings)
   await settingsUpdate
+
+  const extras = registerExtras(orca, { sessions, getSettings: () => settings, openSource })
 
   async function workspace(id) {
     const { workspaces } = await orca.host.call('workspace.list')
@@ -106,10 +109,11 @@ export default async function activate(orca) {
     return { key, url }
   })
 
-  orca.panels.handle('review.buildState', async ({ key, compile, sourceFile }) => {
+  orca.panels.handle('review.buildState', async ({ key, compile, sourceFile, presence }) => {
     const entry = await sessions.get(key)
     if (!entry) return null
     entry.session.touch()
+    extras.noteActivity(key, entry.session, sourceFile, presence)
     if (compile) entry.session.schedule(0)
     return {
       ...entry.session.buildState(),
@@ -152,6 +156,7 @@ export default async function activate(orca) {
 
   close = async () => {
     settingsSubscription.dispose()
+    extras.dispose()
     for (const result of await Promise.allSettled(sessions.values())) {
       if (result.status === 'fulfilled') result.value.session.close()
     }

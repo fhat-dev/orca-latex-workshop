@@ -1,0 +1,190 @@
+// Word count with texcount, shown in Orca's status bar for the active LaTeX document.
+import { realpath, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { isInside } from '../files.mjs'
+import { findTool, runTool } from './find-tool.mjs'
+
+export const STATUS_ITEM = 'word-count'
+const TEMPLATE = '{SUM} {1} {2} {3} {4} {5} {6} {7}'
+const FIELDS = ['total', 'text', 'headers', 'captions', 'headerCount', 'floats', 'inlineMath', 'displayMath']
+const TICK_MS = 2000
+
+/** texcount's arguments; `-merge` follows \input and \include for the whole project. */
+export function texcountArgs(file, scope) {
+  return ['-utf8', '-q', '-total', ...(scope === 'project' ? ['-merge'] : []), '-template=' + TEMPLATE, file]
+}
+
+/** Parses the template line and texcount's `ERROR:` lines (missing inputs and the like). */
+export function parseTexcount(stdout) {
+  const lines = String(stdout).split(/\r?\n/)
+  const errors = lines.filter((line) => /^ERROR:/.test(line)).map((line) => line.replace(/^ERROR:\s*/, '').trim())
+  const counts = lines.map((line) => line.trim().match(/^(\d+)((?: \d+){7})$/)).find(Boolean)
+  if (!counts) return null
+  const values = [counts[1], ...counts[2].trim().split(' ')].map(Number)
+  return { ...Object.fromEntries(FIELDS.map((field, index) => [field, values[index]])), errors }
+}
+
+const plural = (count, word) => `${count.toLocaleString('en-US')} ${word}${count === 1 ? '' : 's'}`
+
+/** The command's text: totals, then the breakdown texcount gives. */
+export function describeCount(count, label) {
+  const lines = [
+    `${label}: ${plural(count.total, 'word')}`,
+    `Text ${count.text.toLocaleString('en-US')} · headers ${count.headers.toLocaleString('en-US')} · captions and other ${count.captions.toLocaleString('en-US')}`,
+    `${plural(count.headerCount, 'header')}, ${plural(count.floats, 'float')}, ${plural(count.inlineMath, 'inline formula')}, ${plural(count.displayMath, 'displayed formula')}`
+  ]
+  if (count.errors.length) lines.push('texcount: ' + count.errors.slice(0, 3).join('; '))
+  return lines.join('\n')
+}
+
+/**
+ * What to count for the active document: the root with its inputs, or only the file open in the
+ * LaTeX Review editor. Returns null when that file is not a .tex file inside the worktree.
+ */
+export async function countTarget(document, scope) {
+  const { session, sourceFile } = document
+  const base = session.workspace.path
+  async function resolve(relative) {
+    if (typeof relative !== 'string' || !/\.tex$/i.test(relative) || path.isAbsolute(relative)) return null
+    const absolute = path.resolve(base, relative)
+    const real = await realpath(absolute).catch(() => null)
+    if (!real || !isInside(base, absolute) || !isInside(base, real) || !(await stat(real).catch(() => null))?.isFile()) return null
+    return {
+      relative: path.relative(base, real),
+      cwd: path.dirname(real),
+      // A leading ./ keeps a file named like an option from reaching texcount as one.
+      file: '.' + path.sep + path.basename(real)
+    }
+  }
+  const root = await resolve(session.root)
+  const file = scope === 'file' ? await resolve(sourceFile) : null
+  if (file) return { scope: 'file', ...file }
+  return root && { scope: 'project', ...root }
+}
+
+export async function countWords(document, { scope = 'project', texBinDir = '', signal } = {}) {
+  const target = await countTarget(document, scope)
+  if (!target) return { error: 'The document is no longer in this worktree.' }
+  const tool = await findTool('texcount', texBinDir)
+  if (!tool.path) return { missing: true, target }
+  try {
+    const { stdout } = await runTool(tool, texcountArgs(target.file, target.scope), { cwd: target.cwd, signal })
+    const count = parseTexcount(stdout)
+    return count ? { count, target } : { error: 'texcount gave no count.', target }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { error: error.killed ? 'texcount timed out.' : 'texcount failed: ' + (error.stdout || error.message).trim().split('\n')[0], target }
+  }
+}
+
+const MISSING = 'texcount was not found. Install it with your TeX distribution (TeX Live: tlmgr install texcount) or set Extra TeX bin folder.'
+
+/** Keeps the status bar item current while word count is on. */
+export class WordCounter {
+  shown = null
+  last = null
+  running = null
+
+  constructor({ host, active, getSettings, count = countWords, now = Date.now, log = () => {} }) {
+    Object.assign(this, { host, active, getSettings, count, now, log })
+  }
+
+  start() {
+    this.timer = setInterval(() => void this.tick().catch((error) => this.log('Word count: ' + error.message)), TICK_MS)
+    this.timer.unref?.()
+    return this
+  }
+
+  dispose() {
+    clearInterval(this.timer)
+    this.controller?.abort()
+  }
+
+  options() {
+    const settings = this.getSettings() ?? {}
+    const seconds = Number.isInteger(settings.wordCountInterval) ? settings.wordCountInterval : 10
+    return {
+      enabled: settings.wordCountEnabled === true,
+      scope: settings.wordCountScope === 'file' ? 'file' : 'project',
+      intervalMs: Math.min(3600, Math.max(1, seconds)) * 1000,
+      texBinDir: settings.texBinDir ?? '',
+      autoCompile: settings.autoCompile !== false
+    }
+  }
+
+  signature(document, options) {
+    return JSON.stringify([document.key, options.scope === 'file' ? document.sourceFile : null, options.scope,
+      document.session.buildNumber, options.texBinDir])
+  }
+
+  /** Runs every two seconds; counts only when something changed and the interval has passed. */
+  async tick() {
+    const options = this.options()
+    const document = options.enabled ? this.active.current() : null
+    if (!document) {
+      this.last = null
+      return this.show(null)
+    }
+    if (this.running) return
+    const signature = this.signature(document, options)
+    const changed = signature !== this.last?.signature
+    const elapsed = this.now() - (this.last?.at ?? 0)
+    // With automatic builds off, saves don't change the build number, so recount on the interval.
+    const due = changed || !options.autoCompile
+    if (!due || elapsed < options.intervalMs) {
+      // A count made while the item was off (by the command) shows once it is turned on.
+      if (!changed && this.last) await this.show(this.last.result)
+      return
+    }
+    await this.refresh(document, options, signature)
+  }
+
+  /** Counts now. Used by the tick and by the status bar item's command. */
+  async refresh(document = this.active.current(), options = this.options(), signature = document && this.signature(document, options)) {
+    if (!document) return null
+    if (this.running) return this.running
+    this.controller = new AbortController()
+    this.running = (async () => {
+      const at = this.now()
+      const result = await this.count(document, { scope: options.scope, texBinDir: options.texBinDir, signal: this.controller.signal })
+      this.last = { signature, at, result }
+      if (options.enabled) await this.show(result)
+      return result
+    })().finally(() => { this.running = null })
+    return this.running
+  }
+
+  async show(result) {
+    let item
+    if (!result) item = { visible: false }
+    else if (result.missing) item = { visible: true, text: 'No texcount', icon: 'file-text', tone: 'warning', tooltip: MISSING }
+    else if (result.error) item = { visible: true, text: 'Words: error', icon: 'file-text', tone: 'warning', tooltip: result.error }
+    else {
+      const where = result.target.scope === 'project' ? `${result.target.relative} and its inputs` : result.target.relative
+      item = {
+        visible: true, text: plural(result.count.total, 'word'), icon: 'file-text', tone: 'neutral',
+        tooltip: `${where}: ${plural(result.count.text, 'word')} of text, ${result.count.headers.toLocaleString('en-US')} in headers, ${result.count.captions.toLocaleString('en-US')} in captions. Click to recount.`
+      }
+    }
+    const key = JSON.stringify(item)
+    if (key === this.shown) return
+    this.shown = key
+    await this.host.call('statusBar.update', { id: STATUS_ITEM, ...item }).catch((error) => {
+      this.shown = null
+      this.log('Word count status: ' + error.message)
+    })
+  }
+
+  /** The `wordCount.show` command: recount now and describe the result. */
+  async command() {
+    const document = this.active.current()
+    if (!document) return 'Open a .tex file in the LaTeX Review editor to count its words.'
+    if (this.running) await this.running.catch(() => {})
+    const options = this.options()
+    const result = await this.refresh(document, options)
+    if (result.missing) return MISSING
+    if (result.error) return result.error
+    const label = result.target.scope === 'project' ? `${result.target.relative} and its inputs` : result.target.relative
+    return describeCount(result.count, label)
+  }
+}

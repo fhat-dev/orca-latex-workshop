@@ -243,7 +243,10 @@ async function updateBuild(force = false) {
   requestInFlight = true
   clearTimeout(pollTimer)
   try {
-    const request = () => orca.plugin.request('review.buildState', { key: entry.key, compile: force, sourceFile: sourceFile ?? null })
+    const request = () => orca.plugin.request('review.buildState', {
+      key: entry.key, compile: force, sourceFile: sourceFile ?? null,
+      presence: { focused: document.hasFocus(), visible: document.visibilityState === 'visible' }
+    })
     let state = await request()
     if (!state) {
       await prepareReview()

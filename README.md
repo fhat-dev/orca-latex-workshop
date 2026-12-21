@@ -65,6 +65,9 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| Word count in status bar | Off | Shows the `texcount` word count of the document open in the LaTeX Review editor |
+| Word count scope | Project | Project counts the main document with its `\input` and `\include` files; File counts only the open file |
+| Word count interval | 10 s | Counts at most this often |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -131,6 +134,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 - While the plugin is enabled, Orca's own editor highlights `.tex`, `.ltx` and `.ctx` (LaTeX), `.sty`, `.cls`, `.bbx` and `.cbx` (TeX), `.dtx` (DocTeX), `.bib` (BibTeX) and `.bst` (BibTeX style) files, with `%` comments, bracket matching and auto-closing pairs. This covers `.tex` files opened with **Source**; the LaTeX Review editor keeps its own colours. Orca normally colours `.cls` as Apex; disable the plugin to get that back.
 - Code inside `minted` and `lstlisting` stays plain.
+- Turn on **Word count in status bar** to see the word count of the document in the focused LaTeX Review editor. It counts saved files with `texcount` after each build, or every **Word count interval** when automatic builds are off. Hover for text, header and caption words; click, or run **LaTeX: Count words**, to recount and see headers, floats and formulas too. **No texcount** means it isn't installed: add it with your TeX distribution (`tlmgr install texcount`) or set **Extra TeX bin folder**.
 
 </details>
 
@@ -138,7 +142,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
 
-- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. With word count on, it runs `texcount` on your saved files, which only reads them. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.
