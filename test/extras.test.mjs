@@ -253,3 +253,55 @@ test('the panel state follows the active document and its build', () => {
   assert.deepEqual(toolbarActions(document, true, extra).map(({ id }) => id), ['stop'])
   assert.deepEqual(toolbarActions(document, false, extra), [])
 })
+
+import { indexProject, stripComments } from '../worker/project-index.mjs'
+import { openDocumentation, parseTexdocList, validPackageName } from '../worker/extras/texdoc.mjs'
+
+test('the minimal project index lists files and packages across inputs', async (t) => {
+  assert.equal(stripComments('a % b\n50\\% c % d\n\\\\% e'), 'a    \n50\\% c    \n\\\\   ')
+  const directory = await tempProject(t, {
+    'paper/main.tex': [
+      '\\documentclass{article}',
+      '\\usepackage[utf8]{inputenc}',
+      '\\usepackage{amsmath, amssymb}',
+      '% \\usepackage{commented}',
+      '\\input{chapters/one}',
+      '\\include{chapters/two.tex}',
+      '\\input{missing}',
+      '\\input{../../outside}',
+      '\\begin{document}\\end{document}'
+    ].join('\n'),
+    'paper/chapters/one.tex': '\\RequirePackage{tikz}\n\\input{chapters/one}\n',
+    'paper/chapters/two.tex': 'text\n\n\\usepackage[final]{graphicx}\n'
+  })
+  const index = await indexProject({ root: directory, rootFile: path.join('paper', 'main.tex') })
+  assert.deepEqual(index.files.map(({ path: file }) => file), ['paper/main.tex', 'paper/chapters/one.tex', 'paper/chapters/two.tex'])
+  assert.deepEqual(index.packages, [
+    { name: 'inputenc', options: 'utf8', file: 'paper/main.tex', line: 2 },
+    { name: 'amsmath', options: '', file: 'paper/main.tex', line: 3 },
+    { name: 'amssymb', options: '', file: 'paper/main.tex', line: 3 },
+    { name: 'tikz', options: '', file: 'paper/chapters/one.tex', line: 1 },
+    { name: 'graphicx', options: 'final', file: 'paper/chapters/two.tex', line: 3 }
+  ])
+  assert.deepEqual(index.labels, [])
+})
+
+test('texdoc names are checked, its list parsed, and the best match opened', async () => {
+  for (const name of ['amsmath', 'pgf-pie', 'l3kernel', 'tex4ht.sty']) assert.ok(validPackageName(name), name)
+  for (const name of ['-l', '', '../x', 'a b', 'x'.repeat(65), null]) assert.ok(!validPackageName(name), String(name))
+  const list = 'amsmath\t11.5\t/tl/doc/amsldoc.pdf\ten\tUser guide (English)\namsmath\t5.5\t/tl/doc/amsmath.pdf\t\t\n'
+  assert.deepEqual(parseTexdocList(list)[0], { name: 'amsmath', score: 11.5, path: '/tl/doc/amsldoc.pdf', language: 'en', description: 'User guide (English)' })
+  const calls = []
+  const find = async () => ({ path: '/bin/texdoc', dirs: ['/bin'] })
+  const run = async (tool, args) => {
+    calls.push(args)
+    if (args[0] === '-l') return { stdout: list }
+    return { stdout: '' }
+  }
+  assert.deepEqual(await openDocumentation(' amsmath ', { run, find }), { opened: true, message: 'Opened User guide (English) for amsmath.' })
+  assert.deepEqual(calls, [['-l', '-M', 'amsmath'], ['--just-view', '/tl/doc/amsldoc.pdf']])
+  const none = async () => { throw Object.assign(new Error('Command failed'), { code: 3 }) }
+  assert.deepEqual(await openDocumentation('nothing', { run: none, find }), { opened: false, message: 'No local documentation found for nothing.' })
+  assert.match((await openDocumentation('amsmath', { find: async () => ({ path: null, dirs: [] }) })).message, /texdoc was not found/)
+  await assert.rejects(openDocumentation('--version', { run, find }), /Enter a package name/)
+})

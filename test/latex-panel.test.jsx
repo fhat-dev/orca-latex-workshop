@@ -32,7 +32,9 @@ test('runs toolbar actions, counts words and opens diagnostics', async () => {
       }),
       'review.buildState': (input) => { seen.push(['build', input]); return null },
       'extras.wordCount': (input) => { seen.push(['count', input]); counted = true; return null },
-      'review.openSource': (input) => { seen.push(['open', input]); return { opened: true } }
+      'review.openSource': (input) => { seen.push(['open', input]); return { opened: true } },
+      'extras.packages': () => ({ key: 'k1', packages: [{ name: 'amsmath', options: '', file: 'main.tex', line: 2 }] }),
+      'extras.texdoc': (input) => { seen.push(['texdoc', input]); return { opened: true, message: 'Opened User guide for amsmath.' } }
     }
   })
   const view = await mount(panel, { host })
@@ -45,6 +47,12 @@ test('runs toolbar actions, counts words and opens diagnostics', async () => {
   assert.ok(view.find({ text: 'main.tex and its inputs' }))
   await view.press({ label: 'Undefined control sequence.' })
   assert.deepEqual(seen.at(-1), ['open', { key: 'k1', file: 'chapters/intro.tex', line: 12 }])
+  await view.toggle({ label: 'Package documentation' })
+  await view.press({ label: 'amsmath' })
+  assert.deepEqual(seen.at(-1), ['texdoc', { name: 'amsmath' }])
+  assert.ok(view.find({ text: 'Opened User guide for amsmath.' }))
+  await view.type({ label: 'Package' }, 'tikz', { submit: true })
+  assert.deepEqual(seen.at(-1), ['texdoc', { name: 'tikz' }])
   assert.deepEqual(view.errors, [])
   assert.deepEqual(host.refusals, [])
   await view.unmount()

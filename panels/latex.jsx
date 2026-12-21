@@ -1,19 +1,46 @@
 // The LaTeX panel: build status, toolbar, word count and diagnostics for the document open in the
 // LaTeX Review editor. Answers come from the worker's `extras.*` requests.
 import {
-  atom, read, set, plugin, Badge, Button, Callout, Card, Collapsible, EmptyState, KeyValue, List,
-  ListItem, Row, Stack, Text, Toolbar
+  atom, read, set, plugin, Badge, Button, Callout, Card, Collapsible, EmptyState, Input, KeyValue,
+  List, ListItem, Row, Stack, Text, Toolbar
 } from 'orca'
 import { buildBadge, buildSummary, issueItem, wordCountView } from './latex-model.js'
 
 const state = atom(null)
 const failure = atom('')
 const busy = atom('')
+const packages = atom({ key: null, list: [], loading: false })
+const docName = atom('')
+const docMessage = atom(null)
+
+async function loadPackages() {
+  set(packages, { ...read(packages), loading: true })
+  try {
+    const result = await plugin.request('extras.packages')
+    set(packages, { key: result.key, list: result.packages, loading: false })
+  } catch (error) {
+    set(packages, { key: read(state)?.document?.key ?? null, list: [], loading: false })
+    set(docMessage, { tone: 'danger', text: error.message })
+  }
+}
+
+async function openDocs(name) {
+  set(docMessage, { tone: 'neutral', text: `Looking for ${name}…` })
+  try {
+    const result = await plugin.request('extras.texdoc', { name }, { timeoutMs: 45_000 })
+    set(docMessage, { tone: result.opened ? 'success' : 'warning', text: result.message })
+  } catch (error) {
+    set(docMessage, { tone: 'danger', text: error.message })
+  }
+}
 
 async function refresh() {
   try {
-    set(state, await plugin.request('extras.toolbar'))
+    const next = await plugin.request('extras.toolbar')
+    set(state, next)
     set(failure, '')
+    const known = read(packages)
+    if (next?.document && next.document.key !== known.key && !known.loading) void loadPackages()
   } catch (error) {
     set(failure, error.message)
   }
@@ -56,6 +83,37 @@ function WordCount({ count }) {
       <Text size="sm" muted>{view.title}</Text>
       <KeyValue label="Word count" items={view.items} />
       {view.notes.map((note, index) => <Text key={`${index}`} size="sm" tone="warning">texcount: {note}</Text>)}
+    </Stack>
+  )
+}
+
+function PackageDocs() {
+  const { list, loading } = read(packages)
+  const message = read(docMessage)
+  const name = read(docName).trim()
+  return (
+    <Stack gap="sm">
+      <Row gap="sm" align="end">
+        <Input label="Package" placeholder="amsmath" maxLength={64} value={read(docName)}
+          onChange={(value) => set(docName, value)} onSubmit={(value) => value.trim() && openDocs(value.trim())} />
+        <Button size="sm" icon="book" disabled={!name} onPress={() => openDocs(name)}>Open</Button>
+      </Row>
+      {message ? <Text size="sm" tone={message.tone}>{message.text}</Text> : null}
+      <Row justify="between" align="center">
+        <Text size="sm" muted>{loading ? 'Reading packages…' : list.length ? 'Packages this document loads' : 'This document loads no packages.'}</Text>
+        <Button size="xs" variant="ghost" icon="refresh" disabled={loading} onPress={loadPackages}>Reload</Button>
+      </Row>
+      {list.length
+        ? (
+          <List label="Packages">
+            {list.map((entry) => (
+              <ListItem key={entry.name} icon="book" title={entry.name}
+                description={`${entry.file}:${entry.line}${entry.options ? ` · [${entry.options}]` : ''}`}
+                onPress={() => openDocs(entry.name)} />
+            ))}
+          </List>
+          )
+        : null}
     </Stack>
   )
 }
@@ -112,6 +170,9 @@ export default function Panel() {
             </List>
             )
           : <Text muted size="sm">{build?.buildNumber ? 'No diagnostics for this build.' : 'Build to see diagnostics.'}</Text>}
+      </Collapsible>
+      <Collapsible title="Package documentation" description="Opens texdoc's documentation in your PDF viewer">
+        <PackageDocs />
       </Collapsible>
     </Stack>
   )
