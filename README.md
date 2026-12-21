@@ -64,6 +64,9 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| Complete LaTeX in the editor | On | Suggests labels, citations, files, environments and commands in the LaTeX Review editor |
+| Citation fields to search | `author year title` | Bibliography fields shown and searched when completing a citation |
+| Largest bibliography file to read | 2048 KB | Larger `.bib` files are left out of citation completion |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -78,6 +81,15 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.
+
+</details>
+
+<details>
+<summary><strong>Completion</strong></summary>
+
+- The LaTeX Review editor suggests completions as you type. Press Enter or Tab to accept one, or Escape to close the list. Turn **Complete LaTeX in the editor** off to type without suggestions.
+- Suggestions come from the saved files of the document being built: Workshop follows `\input`, `\include`, `\subfile` and `\import` from the main document and skips comments and verbatim text. Save a file to include its changes.
+- `\ref{`, `\eqref{`, `\cref{`, `\autoref{`, `\pageref{` and the other reference commands list the project's labels. After a successful build, each shows its number and page, such as `(2.1)` or `Figure 3`. Labels added to the open file appear before you save, marked **unsaved**.
 
 </details>
 
@@ -130,6 +142,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
 
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
+- **kpsewhich.** For citation completion it runs `kpsewhich` to find a `.bib` file named in the document that is not in the worktree, as TeX would. It reads that file only.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.

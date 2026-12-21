@@ -85,6 +85,30 @@
         "default": "",
         "placeholder": "/Library/TeX/texbin",
         "maxLength": 500
+      },
+      {
+        "key": "completeEnabled",
+        "title": "Complete LaTeX in the editor",
+        "description": "Suggest labels, citations, files, environments and commands while typing in the LaTeX Review editor.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "completeCitationFields",
+        "title": "Citation fields to search",
+        "description": "Bibliography fields shown and searched when completing citations, separated by spaces.",
+        "type": "string",
+        "default": "author year title",
+        "maxLength": 200
+      },
+      {
+        "key": "indexBibMaxSizeKb",
+        "title": "Largest bibliography file to read (KB)",
+        "description": "Bibliography files larger than this are left out of citation completion.",
+        "type": "integer",
+        "default": 2048,
+        "minimum": 1,
+        "maximum": 102400
       }
     ],
     "customEditors": [

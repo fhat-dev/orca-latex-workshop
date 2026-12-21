@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
+import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { git, isInside } from './files.mjs'
 import { startServer } from './server.mjs'
@@ -77,6 +78,8 @@ export default async function activate(orca) {
     session.touch()
     return session
   }
+
+  registerCompletion(orca, { session: async (key) => (await sessions.get(key))?.session, settings: () => settings })
 
   orca.panels.handle('review.prepare', async ({ workspaceId, root }) => {
     const row = await workspace(workspaceId)

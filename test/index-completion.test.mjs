@@ -7,6 +7,22 @@ import { parseAux } from '../worker/index/aux.mjs'
 import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'
+import { registerCompletion } from '../worker/completion.mjs'
+import { complete, describeNumber } from '../editor/features/completion-sources.js'
+import { latexCompletion } from '../editor/features/completion.js'
+import { EditorState, StreamLanguage, stex } from '../editor/vendor/codemirror.mjs'
+
+/** Runs the editor's completion source the way CodeMirror would, with `|` marking the cursor. */
+async function editorCompletion(text, request = () => sample) {
+  const pos = text.indexOf('|')
+  const state = EditorState.create({
+    doc: text.replace('|', ''),
+    extensions: [StreamLanguage.define(stex), latexCompletion({ request })]
+  })
+  const sources = state.languageDataAt('autocomplete', pos).filter((item) => typeof item === 'function')
+  assert.equal(sources.length, 1)
+  return sources[0]({ state, pos, explicit: false, aborted: false })
+}
 
 async function project(t, files) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-index-')))
@@ -201,4 +217,74 @@ test('indexProject keeps inputs inside the worktree and honours limits and cance
   const controller = new AbortController()
   controller.abort(new Error('stop'))
   await assert.rejects(indexProject({ root, rootFile: 'main.tex', signal: controller.signal }), /stop/)
+})
+
+function completionWorker(sessions, settings = {}) {
+  const handlers = new Map()
+  registerCompletion({ panels: { handle: (name, handler) => handlers.set(name, handler) } }, {
+    session: async (key) => sessions.get(key) ?? null, settings: () => settings
+  })
+  return handlers.get('complete.index')
+}
+
+test('complete.index serves a cached, trimmed index for a review session', async (t) => {
+  const root = await project(t, {
+    'paper/main.tex': '\\documentclass{article}\n\\begin{document}\n\\label{one}\n\\cite{k}\n\\bibliography{refs}\n\\end{document}\n',
+    'paper/refs.bib': '@article{k, title={T}, author={A}, year={2020}, abstract={long text}, note={N}}\n',
+    'paper/fig.png': '',
+    'node_modules/x.tex': ''
+  })
+  let touched = 0
+  const session = { workspace: { path: root }, root: path.join('paper', 'main.tex'), signal: undefined, latest: null, touch: () => { touched += 1 } }
+  const handler = completionWorker(new Map([['k1', session]]), { completeCitationFields: 'author note' })
+  const payload = await handler({ key: 'k1' })
+  assert.equal(touched, 1)
+  assert.equal(payload.rootDir, 'paper')
+  assert.deepEqual(payload.labels.map(({ name }) => name), ['one'])
+  assert.deepEqual(payload.bib[0].fields, { title: 'T', author: 'A', year: '2020', note: 'N' })
+  assert.deepEqual(payload.settings.citationFields, ['author', 'note'])
+  assert.deepEqual(payload.paths, ['paper/fig.png', 'paper/main.tex', 'paper/refs.bib'])
+  assert.equal(await handler({ key: 'k1' }), payload)
+  assert.equal(await handler({ key: 'missing' }), null)
+  assert.deepEqual(await completionWorker(new Map(), { completeEnabled: false })({ key: 'k1' }), { enabled: false })
+})
+
+const sample = {
+  labels: [
+    { name: 'eq:main', file: 'main.tex', line: 4, context: '\\begin{equation}\\label{eq:main}', number: '2.1', page: '3', type: 'equation' },
+    { name: 'fig:plot', file: 'main.tex', line: 9, context: '', number: '1', type: 'figure' },
+    { name: 'sec:x', file: 'a.tex', line: 1 }
+  ]
+}
+
+test('reference completion offers labels with their numbers', () => {
+  const before = 'See \\cref{fig:plot, eq'
+  const result = complete(before, '}', sample, { bufferLabels: () => new Set(['new:label', 'sec:x']) })
+  assert.equal(result.from, before.length - 2)
+  assert.equal(result.to, before.length)
+  assert.deepEqual(result.options.map(({ label, detail }) => [label, detail]), [
+    ['eq:main', '(2.1) · p. 3'], ['fig:plot', 'Figure 1'], ['sec:x', ''], ['new:label', 'unsaved']
+  ])
+  assert.equal(result.options[0].info, '\\begin{equation}\\label{eq:main}\nmain.tex:4')
+  for (const text of ['\\ref{', '\\eqref{', '\\autoref{', '\\pageref*{', '\\Cref[x]{a,', '\\labelcref{']) {
+    assert.ok(complete(text, '', sample), text)
+  }
+  assert.equal(complete('\\href{', '', sample), null)
+  assert.equal(complete('\\ref{done} ', '', sample), null)
+  assert.equal(describeNumber({ number: '4', type: 'unknown' }), '4')
+})
+
+test('the editor extension answers through CodeMirror language data', async () => {
+  const result = await editorCompletion('\\label{draft}\nSee \\ref{|}')
+  assert.equal(result.from, 'x\\label{draft}\nSee \\ref{'.length - 1)
+  assert.deepEqual(result.options.map(({ label }) => label), ['eq:main', 'fig:plot', 'sec:x', 'draft'])
+  assert.equal(await editorCompletion('\\ref{|', () => ({ enabled: false })), null)
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    // Without an index only labels in the buffer remain; here there are none.
+    assert.equal(await editorCompletion('\\ref{|', () => { throw new Error('offline') }), null)
+  } finally {
+    console.warn = warn
+  }
 })
