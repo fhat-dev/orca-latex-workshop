@@ -4,6 +4,17 @@
 // Options are plain objects; `snippet` marks a CodeMirror snippet template.
 
 const CITE = /\\([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
+const PATH = /\\(input|include|subfile|includeonly|includestandalone|includegraphics|includepdf|bibliography|addbibresource|addglobalbib)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
+const PATH_KINDS = {
+  input: 'tex', include: 'tex', subfile: 'tex', includeonly: 'tex', includestandalone: 'tex',
+  includegraphics: 'image', includepdf: 'pdf', bibliography: 'bib', addbibresource: 'bib', addglobalbib: 'bib'
+}
+const EXTENSIONS = {
+  tex: /\.tex$/i, image: /\.(?:pdf|png|jpe?g|eps|svg)$/i, pdf: /\.pdf$/i, bib: /\.bib$/i
+}
+// Commands that take a comma list, and those where TeX adds the extension itself.
+const LISTS = new Set(['includeonly', 'bibliography'])
+const DROP_EXTENSION = new Set(['input', 'include', 'subfile', 'includeonly', 'includestandalone', 'bibliography'])
 const REF = /\\([a-zA-Z]*ref|[cC]ref(?:range)?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 
 /** Labels defined in unsaved editor text, so a label typed a moment ago can be referenced. */
@@ -97,6 +108,40 @@ function citeOptions(data, query, taken) {
   })
 }
 
+/** `to` relative to the folder `from`, both relative to the worktree with `/` separators. */
+export function relativePath(from, to) {
+  const source = from === '.' || !from ? [] : from.split('/')
+  const target = to.split('/')
+  let common = 0
+  while (common < source.length && common < target.length - 1 && source[common] === target[common]) common += 1
+  return [...source.slice(common).map(() => '..'), ...target.slice(common)].join('/')
+}
+
+function pathOptions(data, command) {
+  const kind = PATH_KINDS[command]
+  const rootDir = data?.rootDir ?? '.'
+  const seen = new Set()
+  const options = []
+  const add = (label, file) => {
+    if (seen.has(label)) return
+    seen.add(label)
+    options.push({ label, type: 'text', detail: file === label ? undefined : file })
+  }
+  for (const file of data?.paths ?? []) {
+    if (!EXTENSIONS[kind].test(file) || (kind === 'tex' && file === data.rootFile)) continue
+    let label = relativePath(rootDir, file)
+    if (DROP_EXTENSION.has(command)) label = label.replace(/\.(?:tex|bib)$/i, '')
+    add(label, file)
+    if (kind !== 'image') continue
+    // \graphicspath folders let a figure be named without its folder.
+    for (const folder of data.graphicsPaths ?? []) {
+      const prefix = folder.replace(/^\.\//, '').replace(/\/?$/, '/')
+      if (label.startsWith(prefix)) add(label.slice(prefix.length), file)
+    }
+  }
+  return options
+}
+
 /** Splits a comma list argument: completion replaces only the item under the cursor. */
 function lastItem(argument, end) {
   const comma = argument.lastIndexOf(',')
@@ -112,6 +157,11 @@ export function complete(before, after, data, extra = {}) {
     const taken = new Set(cite[2].split(',').slice(0, -1).map((key) => key.trim()))
     // Every typed word must match the key or a configured field, so do our own filtering.
     return { from, to: before.length, options: citeOptions(data, query, taken), filter: false }
+  }
+  const file = PATH.exec(before)
+  if (file) {
+    const from = LISTS.has(file[1]) ? lastItem(file[2], before.length).from : before.length - file[2].length
+    return { from, to: before.length, options: pathOptions(data, file[1]) }
   }
   const ref = REF.exec(before)
   if (ref && ref[1] !== 'href') {

@@ -8,7 +8,7 @@ import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'
 import { registerCompletion } from '../worker/completion.mjs'
-import { complete, describeNumber, fold, shortAuthors } from '../editor/features/completion-sources.js'
+import { complete, describeNumber, fold, relativePath, shortAuthors } from '../editor/features/completion-sources.js'
 import { latexCompletion } from '../editor/features/completion.js'
 import { EditorState, StreamLanguage, stex } from '../editor/vendor/codemirror.mjs'
 
@@ -338,4 +338,23 @@ test('citation completion searches keys and configured fields', () => {
   assert.equal(complete('\\cite{er', '', bibliography).options[0].detail, 'Erdos et al. 1959')
   assert.equal(shortAuthors('A. One and B. Two'), 'One and Two')
   assert.equal(fold('Erd{\\H{o}}s Ré'), 'erdos re')
+})
+
+test('file completion lists project files relative to the main document', () => {
+  const data = {
+    rootDir: 'paper', rootFile: 'paper/main.tex', graphicsPaths: ['figs/'],
+    paths: ['notes.tex', 'paper/chapters/one.tex', 'paper/figs/plot.pdf', 'paper/main.tex', 'paper/refs.bib', 'shared/logo.png']
+  }
+  const labels = (text) => complete(text, '}', data)?.options.map(({ label }) => label)
+  assert.deepEqual(labels('\\input{'), ['../notes', 'chapters/one'])
+  assert.deepEqual(labels('\\include{chap'), ['../notes', 'chapters/one'])
+  assert.deepEqual(labels('\\includegraphics[width=3cm]{'), ['figs/plot.pdf', 'plot.pdf', '../shared/logo.png'])
+  assert.deepEqual(labels('\\bibliography{a,'), ['refs'])
+  assert.deepEqual(labels('\\addbibresource{'), ['refs.bib'])
+  assert.deepEqual(labels('\\includepdf[pages=-]{'), ['figs/plot.pdf'])
+  assert.equal(complete('\\bibliography{a, r', '', data).from, '\\bibliography{a, '.length)
+  assert.equal(complete('\\input{chap', '', data).from, '\\input{'.length)
+  assert.equal(complete('\\input{', '', data).options[0].detail, 'notes.tex')
+  assert.equal(relativePath('.', 'a/b.tex'), 'a/b.tex')
+  assert.equal(relativePath('a/b', 'a/c/d.tex'), '../c/d.tex')
 })
