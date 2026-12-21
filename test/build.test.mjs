@@ -92,3 +92,57 @@ test('stop build drops a scheduled build', async (t) => {
   assert.equal(build.pending, null)
   assert.equal(build.status, 'idle')
 })
+
+test('external build commands split like a shell without running one', async () => {
+  const { splitCommand, expandPlaceholders, placeholders } = await import('../worker/external-build.mjs')
+  assert.deepEqual(splitCommand(`make  -C "my dir" 'a b' c\\ d "q\\"x" $HOME;rm`), ['make', '-C', 'my dir', 'a b', 'c d', 'q"x', '$HOME;rm'])
+  assert.deepEqual(splitCommand(`a "" ''`), ['a', '', ''])
+  assert.throws(() => splitCommand('make "pdf'), /unclosed quote/)
+  const values = placeholders({ root: '/s/src/thesis/main.tex', projectRoot: '/s/src', outDir: '/s/out', tmpDir: '/s/tmp' })
+  assert.equal(expandPlaceholders('%DOC%|%DOC_EXT%|%DOCFILE%|%DOCFILE_EXT%|%DIR%|%OUTDIR%|%TMPDIR%', values),
+    '/s/src/thesis/main|/s/src/thesis/main.tex|main|main.tex|/s/src/thesis|/s/out|/s/tmp')
+  assert.equal(expandPlaceholders('%WORKSPACE_FOLDER% %RELATIVE_DIR% %RELATIVE_DOC% %UNKNOWN%', values),
+    '/s/src thesis thesis/main %UNKNOWN%')
+})
+
+test('an external build command replaces the TeX run', { skip: process.platform === 'win32' }, async (t) => {
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-external-')
+  const source = path.join(directory, 'source')
+  await mkdir(path.join(source, 'paper'), { recursive: true })
+  await writeFile(path.join(source, 'paper', 'main.tex'), '\\documentclass{article}\n')
+  // A stale PDF in the worktree must not count as this build's output.
+  await writeFile(path.join(source, 'paper', 'main.pdf'), '%PDF-stale')
+  const script = `const fs = require('node:fs'); const [out, name, code] = process.argv.slice(2);
+fs.mkdirSync(out, { recursive: true });
+if (code !== 'nopdf') fs.writeFileSync(out + '/' + name + '.pdf', '%PDF-1.4 ' + process.cwd());
+if (code === 'fail') fs.writeFileSync(out + '/' + name + '.log', './main.tex:3: Undefined control sequence.\\n');
+process.exit(code === 'fail' ? 2 : 0)`
+  await writeFile(path.join(source, 'make.cjs'), script)
+  const build = (command, extra = {}) => buildSnapshot(path.join(directory, 'builds'), source, path.join('paper', 'main.tex'), undefined,
+    { buildExternalCommand: command, ...extra })
+  const node = JSON.stringify(process.execPath)
+
+  const failed = await build(`${node} make.cjs %OUTDIR% %DOCFILE% fail`)
+  assert.equal(failed.revision, undefined)
+  assert.match(failed.issues[0].message, /exited with code 2/)
+  assert.deepEqual(failed.issues.find((issue) => issue.file), { severity: 'error', file: path.join('paper', 'main.tex'), line: 3, message: failed.issues.find((issue) => issue.file).message })
+
+  const nothing = await build(`${node} make.cjs %OUTDIR% %DOCFILE% nopdf`)
+  assert.match(nothing.error, /without writing main\.pdf/)
+
+  const missing = await build('no-such-build-tool-xyz %DOC%')
+  assert.match(missing.error, /no-such-build-tool-xyz was not found/)
+
+  // A custom output folder, relative to the document's folder, with a relative script.
+  await writeFile(path.join(source, 'build.sh'), `#!/bin/sh\n${node} make.cjs "$1" main ok\n`)
+  await chmod(path.join(source, 'build.sh'), 0o755)
+  const custom = await build('./build.sh %OUTDIR%', { buildOutDir: 'out/%DOCFILE%' })
+  assert.ok(custom.revision, custom.error)
+  assert.equal(custom.revision.pdf, path.join(custom.revision.snapshot, 'paper', 'out', 'main', 'main.pdf'))
+  assert.equal(custom.revision.synctex, path.join(custom.revision.snapshot, 'paper', 'out', 'main', 'main.synctex.gz'))
+  // The command runs from the snapshot root.
+  assert.equal(await readFile(custom.revision.pdf, 'utf8'), '%PDF-1.4 ' + custom.revision.snapshot)
+
+  await assert.rejects(build('./build.sh', { buildOutDir: '../../../elsewhere' }), /must be inside the worktree/)
+})

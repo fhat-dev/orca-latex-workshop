@@ -12,7 +12,7 @@ const STEP_TIMEOUT_MS = 180_000
 const MAX_ENGINE_RUNS = 4
 const LOG_TAIL_BYTES = 12 * 1024
 
-function run(command, args, { cwd, env, signal }) {
+export function run(command, args, { cwd, env, signal }) {
   return new Promise((resolve) => {
     let output = ''
     // Its own process group, so stopping latexmk also stops the engine it started (killTree).
@@ -112,7 +112,7 @@ export async function compileDocument(options) {
 }
 
 /** The child processes' environment: TeX's search paths with the unsaved buffers first. */
-function buildEnv(options, dir) {
+export function buildEnv(options, dir) {
   return {
     ...process.env,
     PATH: [...options.searchDirs, process.env.PATH ?? ''].join(path.delimiter),

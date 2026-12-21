@@ -85,6 +85,24 @@
         "default": "",
         "placeholder": "/Library/TeX/texbin",
         "maxLength": 500
+      },
+      {
+        "key": "buildExternalCommand",
+        "title": "External build command",
+        "description": "Run this instead of latexmk or the TeX engine, for example make pdf or ./build.sh %DOC%. It runs without a shell from the worktree's root, on the build snapshot. Placeholders: %DOC%, %DOC_EXT%, %DOCFILE%, %DOCFILE_EXT%, %DIR%, %OUTDIR%, %TMPDIR%, %WORKSPACE_FOLDER%, %RELATIVE_DIR%, %RELATIVE_DOC%.",
+        "type": "string",
+        "default": "",
+        "placeholder": "make pdf",
+        "maxLength": 1000
+      },
+      {
+        "key": "buildOutDir",
+        "title": "External build output folder",
+        "description": "Where the external build command writes the PDF, relative to the main document's folder; also what %OUTDIR% means. Empty uses Workshop's own output folder. Placeholders work here too.",
+        "type": "string",
+        "default": "",
+        "placeholder": "build",
+        "maxLength": 500
       }
     ],
     "commands": [
