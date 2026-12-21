@@ -279,6 +279,9 @@ test('build notifications: off by default, errors or warnings, with the first me
     key: 'LaTeX build failed · main.tex\nchapters/a.tex:12: Undefined control sequence. (and 1 more)'
   })
   assert.equal(buildNotification(warned, 'main.tex', 'errors'), null)
+  const stopped = { completedStatus: 'failed', stopped: true, issues: [], error: 'Build stopped.' }
+  assert.equal(buildNotification(stopped, 'main.tex', 'errors'), null)
+  assert.equal(buildNotification(stopped, 'main.tex', 'warnings'), null)
   assert.equal(buildNotification(warned, 'main.tex', 'warnings').title, 'LaTeX build: 1 warning · main.tex')
   const bare = buildNotification({ completedStatus: 'failed', issues: [], error: 'pdflatex is not installed.' }, 'main.tex', 'errors')
   assert.equal(bare.body, 'pdflatex is not installed.')

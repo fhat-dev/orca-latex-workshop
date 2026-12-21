@@ -10,7 +10,8 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
  * @param {'off' | 'errors' | 'warnings' | undefined} mode  the logNotify setting
  */
 export function buildNotification(state, root, mode) {
-  if (mode !== 'errors' && mode !== 'warnings') return null
+  // A build the user stopped (Section 1's Stop button) is not a problem to report.
+  if ((mode !== 'errors' && mode !== 'warnings') || state.stopped) return null
   const issues = state.issues ?? []
   const errors = issues.filter(({ severity }) => severity === 'error')
   if (state.completedStatus === 'failed' && !errors.length) {
