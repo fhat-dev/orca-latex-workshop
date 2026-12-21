@@ -2,6 +2,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from '../files.mjs'
+import { indexProject } from '../project-index.mjs'
 import { findTool, runTool } from './find-tool.mjs'
 
 export const STATUS_ITEM = 'word-count'
@@ -9,9 +10,13 @@ const TEMPLATE = '{SUM} {1} {2} {3} {4} {5} {6} {7}'
 const FIELDS = ['total', 'text', 'headers', 'captions', 'headerCount', 'floats', 'inlineMath', 'displayMath']
 const TICK_MS = 2000
 
-/** texcount's arguments; `-merge` follows \input and \include for the whole project. */
-export function texcountArgs(file, scope) {
-  return ['-utf8', '-q', '-total', ...(scope === 'project' ? ['-merge'] : []), '-template=' + TEMPLATE, file]
+/**
+ * texcount's arguments for files the worker chose. Never `-merge` or `-inc`: texcount opens
+ * included files with Perl's two-argument open, which runs a name ending in `|` as a command, so
+ * it must only open paths given here, each a `./`-prefixed .tex file inside the worktree.
+ */
+export function texcountArgs(files) {
+  return ['-utf8', '-q', '-sum', '-total', '-template=' + TEMPLATE, ...files]
 }
 
 /** Parses the template line and texcount's `ERROR:` lines (missing inputs and the like). */
@@ -37,38 +42,51 @@ export function describeCount(count, label) {
   return lines.join('\n')
 }
 
-/**
- * What to count for the active document: the root with its inputs, or only the file open in the
- * LaTeX Review editor. Returns null when that file is not a .tex file inside the worktree.
- */
-export async function countTarget(document, scope) {
-  const { session, sourceFile } = document
-  const base = session.workspace.path
-  async function resolve(relative) {
-    if (typeof relative !== 'string' || !/\.tex$/i.test(relative) || path.isAbsolute(relative)) return null
-    const absolute = path.resolve(base, relative)
-    const real = await realpath(absolute).catch(() => null)
-    if (!real || !isInside(base, absolute) || !isInside(base, real) || !(await stat(real).catch(() => null))?.isFile()) return null
-    return {
-      relative: path.relative(base, real),
-      cwd: path.dirname(real),
-      // A leading ./ keeps a file named like an option from reaching texcount as one.
-      file: '.' + path.sep + path.basename(real)
-    }
-  }
-  const root = await resolve(session.root)
-  const file = scope === 'file' ? await resolve(sourceFile) : null
-  if (file) return { scope: 'file', ...file }
-  return root && { scope: 'project', ...root }
+/** A .tex file inside the worktree, as a path relative to it, or null. */
+async function texFileInside(base, relative) {
+  if (typeof relative !== 'string' || !/\.tex$/i.test(relative) || path.isAbsolute(relative)) return null
+  const absolute = path.resolve(base, relative)
+  const real = await realpath(absolute).catch(() => null)
+  if (!real || !/\.tex$/i.test(real) || !isInside(base, absolute) || !isInside(base, real)) return null
+  if (!(await stat(real).catch(() => null))?.isFile()) return null
+  return path.relative(base, real)
 }
 
-export async function countWords(document, { scope = 'project', texBinDir = '', signal } = {}) {
-  const target = await countTarget(document, scope)
+/**
+ * What to count for the active document: the root and the .tex files it inputs (from the project
+ * index), or only the file open in the LaTeX Review editor. Returns null when the root is gone.
+ * `files` are `./`-prefixed paths relative to `cwd`, the worktree, so none reads as an option.
+ */
+export async function countTarget(document, scope, { index = indexProject, signal } = {}) {
+  const { session, sourceFile } = document
+  const base = session.workspace.path
+  const asArgument = (relative) => '.' + path.sep + relative
+  if (scope === 'file') {
+    const file = await texFileInside(base, sourceFile)
+    if (file) return { scope: 'file', relative: file, cwd: base, files: [asArgument(file)] }
+  }
+  const root = await texFileInside(base, session.root)
+  if (!root) return null
+  const files = [root]
+  const indexed = await index({ root: base, rootFile: session.root, signal }).catch((error) => {
+    if (signal?.aborted) throw error
+    return { files: [] }
+  })
+  for (const entry of indexed.files ?? []) {
+    if (entry.kind !== 'tex') continue
+    const file = await texFileInside(base, String(entry.path).split('/').join(path.sep))
+    if (file && !files.includes(file)) files.push(file)
+  }
+  return { scope: 'project', relative: root, cwd: base, files: files.map(asArgument) }
+}
+
+export async function countWords(document, { scope = 'project', texBinDir = '', signal, index } = {}) {
+  const target = await countTarget(document, scope, { index, signal })
   if (!target) return { error: 'The document is no longer in this worktree.' }
   const tool = await findTool('texcount', texBinDir)
   if (!tool.path) return { missing: true, target }
   try {
-    const { stdout } = await runTool(tool, texcountArgs(target.file, target.scope), { cwd: target.cwd, signal })
+    const { stdout } = await runTool(tool, texcountArgs(target.files), { cwd: target.cwd, signal })
     const count = parseTexcount(stdout)
     return count ? { count, target } : { error: 'texcount gave no count.', target }
   } catch (error) {
@@ -120,7 +138,9 @@ export class WordCounter {
   /** Runs every two seconds; counts only when something changed and the interval has passed. */
   async tick() {
     const options = this.options()
-    const document = options.enabled ? this.active.current() : null
+    // With the setting off, only hide the item: the panel still shows the last count it asked for.
+    if (!options.enabled) return this.show(null)
+    const document = this.active.current()
     if (!document) {
       this.last = null
       return this.show(null)

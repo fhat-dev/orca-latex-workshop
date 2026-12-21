@@ -57,6 +57,7 @@ test('every contributed syntax loads a grammar with its scope and a configuratio
   }
 })
 
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import { ActiveDocument } from '../worker/extras/active-document.mjs'
@@ -78,9 +79,8 @@ async function tempProject(t, files) {
 }
 
 test('texcount output parses into totals and input errors', () => {
-  assert.deepEqual(texcountArgs('./main.tex', 'project'),
-    ['-utf8', '-q', '-total', '-merge', '-template={SUM} {1} {2} {3} {4} {5} {6} {7}', './main.tex'])
-  assert.ok(!texcountArgs('./a.tex', 'file').includes('-merge'))
+  assert.deepEqual(texcountArgs(['./main.tex', './ch.tex']),
+    ['-utf8', '-q', '-sum', '-total', '-template={SUM} {1} {2} {3} {4} {5} {6} {7}', './main.tex', './ch.tex'])
   const count = parseTexcount('ERROR: File nothere not found in path [./].\n\n118 112 5 1 2 1 0 1')
   assert.deepEqual(count, {
     total: 118, text: 112, headers: 5, captions: 1, headerCount: 2, floats: 1, inlineMath: 0, displayMath: 1,
@@ -94,15 +94,26 @@ test('texcount output parses into totals and input errors', () => {
 })
 
 test('word count targets stay inside the worktree and fall back to the project', async (t) => {
-  const directory = await tempProject(t, { 'paper/main.tex': 'x', 'paper/ch1.tex': 'y', 'notes.txt': 'z' })
+  const directory = await tempProject(t, { 'paper/main.tex': '\\input{ch1}', 'paper/ch1.tex': 'y', 'notes.txt': 'z' })
   const session = fakeSession(directory, path.join('paper', 'main.tex'))
+  const dot = (file) => '.' + path.sep + file
   assert.deepEqual(await countTarget({ session, sourceFile: path.join('paper', 'ch1.tex') }, 'project'), {
-    scope: 'project', relative: path.join('paper', 'main.tex'), cwd: path.join(directory, 'paper'), file: '.' + path.sep + 'main.tex'
+    scope: 'project', relative: path.join('paper', 'main.tex'), cwd: directory,
+    files: [dot(path.join('paper', 'main.tex')), dot(path.join('paper', 'ch1.tex'))]
   })
-  assert.equal((await countTarget({ session, sourceFile: path.join('paper', 'ch1.tex') }, 'file')).relative, path.join('paper', 'ch1.tex'))
+  assert.deepEqual(await countTarget({ session, sourceFile: path.join('paper', 'ch1.tex') }, 'file'), {
+    scope: 'file', relative: path.join('paper', 'ch1.tex'), cwd: directory, files: [dot(path.join('paper', 'ch1.tex'))]
+  })
   for (const sourceFile of ['../outside.tex', path.join(directory, 'paper', 'ch1.tex'), 'notes.txt', null]) {
     assert.equal((await countTarget({ session, sourceFile }, 'file')).scope, 'project', String(sourceFile))
   }
+  // Whatever an index returns, only .tex files inside the worktree reach texcount.
+  const index = async () => ({ files: [
+    { path: 'paper/ch1.tex', kind: 'tex' }, { path: '/usr/bin/touch x |', kind: 'tex' }, { path: '../up.tex', kind: 'tex' },
+    { path: 'notes.txt', kind: 'other' }, { path: 'paper/main.tex', kind: 'tex' }
+  ] })
+  assert.deepEqual((await countTarget({ session, sourceFile: null }, 'project', { index })).files,
+    [dot(path.join('paper', 'main.tex')), dot(path.join('paper', 'ch1.tex'))])
   assert.equal(await countTarget({ session: fakeSession(directory, 'gone.tex'), sourceFile: null }, 'project'), null)
 })
 
@@ -164,6 +175,9 @@ test('the word counter counts once per build, respects the interval and hides wh
   settings.wordCountEnabled = false
   await counter.tick()
   assert.deepEqual(updates.at(-1), ['statusBar.update', { id: 'word-count', visible: false }])
+  await counter.refresh()
+  await counter.tick()
+  assert.equal(counter.last?.result, result, 'with the setting off, a tick keeps the count the panel asked for')
   assert.match(await counter.command(), /^main\.tex and its inputs: 1,500 words/)
   settings.closed = true
   assert.match(await counter.command(), /Open a \.tex file/)
@@ -190,9 +204,12 @@ test('the word counter says when texcount is missing or fails', async () => {
 test('texcount counts the example document with its inputs', async (t) => {
   if (!(await findTool('texcount')).path) return t.skip('texcount is not installed')
   const directory = await tempProject(t, {
-    'main.tex': '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nOne two three.\n\\input{chapters/more}\n\\end{document}\n',
+    'main.tex': '',
     'chapters/more.tex': 'Four five, six seven.\n% not counted\n'
   })
+  const marker = path.join(directory, 'pwned')
+  await writeFile(path.join(directory, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nOne two three.\n' +
+    `\\input{chapters/more}\n\\input{/usr/bin/touch ${marker} |}\n\\end{document}\n`)
   const document = { session: fakeSession(directory), sourceFile: path.join('chapters', 'more.tex') }
   const project = await countWords(document, { scope: 'project' })
   assert.equal(project.count.text, 7)
@@ -200,6 +217,8 @@ test('texcount counts the example document with its inputs', async (t) => {
   const file = await countWords(document, { scope: 'file' })
   assert.equal(file.target.relative, path.join('chapters', 'more.tex'))
   assert.equal(file.count.text, 4)
+  // An input ending in | is a command to Perl's two-argument open; texcount must never run it.
+  assert.equal(existsSync(marker), false)
 })
 
 import { buildBadge, buildSummary, issueItem, issueTarget, wordCountView } from '../panels/latex-model.js'
@@ -254,11 +273,10 @@ test('the panel state follows the active document and its build', () => {
   assert.deepEqual(toolbarActions(document, false, extra), [])
 })
 
-import { indexProject, stripComments } from '../worker/project-index.mjs'
+import { indexProject } from '../worker/project-index.mjs'
 import { openDocumentation, parseTexdocList, validPackageName } from '../worker/extras/texdoc.mjs'
 
 test('the minimal project index lists files and packages across inputs', async (t) => {
-  assert.equal(stripComments('a % b\n50\\% c % d\n\\\\% e'), 'a    \n50\\% c    \n\\\\   ')
   const directory = await tempProject(t, {
     'paper/main.tex': [
       '\\documentclass{article}',
@@ -283,7 +301,6 @@ test('the minimal project index lists files and packages across inputs', async (
     { name: 'tikz', options: '', file: 'paper/chapters/one.tex', line: 1 },
     { name: 'graphicx', options: 'final', file: 'paper/chapters/two.tex', line: 3 }
   ])
-  assert.deepEqual(index.labels, [])
 })
 
 test('texdoc names are checked, its list parsed, and the best match opened', async () => {

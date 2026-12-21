@@ -11,7 +11,7 @@ const INPUT = /\\(?:input|include|subfile|InputIfFileExists)\s*\{([^{}]+)\}/g
 const PACKAGE = /\\(?:usepackage|RequirePackage)\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}/g
 
 /** Blanks comments, keeping offsets and line numbers. `\%` is not a comment. */
-export function stripComments(text) {
+function stripComments(text) {
   return text.replace(/(^|[^\\])((?:\\\\)*)%.*$/gm, (match, before, slashes) => before + slashes + ' '.repeat(match.length - before.length - slashes.length))
 }
 
