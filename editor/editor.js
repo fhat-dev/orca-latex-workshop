@@ -9,6 +9,7 @@ import { renderLint } from './features/lint-log.js'
 import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKeymap } from './features/synctex.js'
 import { hoverFeatures } from './features/hover.js'
 import { navigationExtensions, startNavigation } from './features/navigation.js'
+import { latexEditing } from './features/editing.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -408,6 +409,7 @@ async function startEditor() {
         }),
         hoverFeatures({ key: () => entry?.key, file: () => sourceFile }),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }), navigationExtensions(navigation),
+        latexEditing({ context: () => ({ root, sourceFile }), notify: (message) => { feedback.textContent = message } }),
         EditorView.updateListener.of(({ docChanged, state }) => {
           if (docChanged && !replacing) doc.change(state.sliceDoc())
         })
