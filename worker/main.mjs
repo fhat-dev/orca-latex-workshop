@@ -5,6 +5,7 @@ import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { git, isInside } from './files.mjs'
+import { registerPdfSynctex } from './pdf-synctex.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
 
@@ -149,6 +150,8 @@ export default async function activate(orca) {
     if (!entry) throw new Error('The review session expired. Try opening the diagnostic again.')
     return openSource(entry.session.workspace, { file, line })
   })
+
+  registerPdfSynctex(orca, { sessions })
 
   close = async () => {
     settingsSubscription.dispose()

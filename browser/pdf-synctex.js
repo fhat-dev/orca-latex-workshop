@@ -48,3 +48,75 @@ export function installInverseSync(target, { context, request, run, feedback }) 
   target.addEventListener('click', onClick)
   target.addEventListener('dblclick', onClick)
 }
+
+const STALE_MS = 10_000
+const INDICATOR_MS = 2500
+let seenTarget
+let indicator = null
+
+/** The smallest rect holding every box, in EmbedPDF's `{ x, y, width, height }`. */
+export function unionRect(boxes) {
+  const x = Math.min(...boxes.map((box) => box.x))
+  const y = Math.min(...boxes.map((box) => box.y))
+  const right = Math.max(...boxes.map((box) => box.x + box.w))
+  const bottom = Math.max(...boxes.map((box) => box.y + box.h))
+  return { x, y, width: right - x, height: bottom - y }
+}
+
+/** Keeps a rect inside its page: SyncTeX boxes of headings and displays can be wider. */
+export function clampToPage(rect, pageBox) {
+  if (!pageBox?.contentScale) return rect
+  const turned = pageBox.rotation === 1 || pageBox.rotation === 3 || pageBox.rotation === 90 || pageBox.rotation === 270
+  const width = (turned ? pageBox.height : pageBox.width) / pageBox.contentScale
+  const x = Math.max(0, Math.min(rect.x, width))
+  return { ...rect, x, width: Math.max(0, Math.min(rect.x + rect.width, width) - x) }
+}
+
+async function clearIndicator() {
+  if (!indicator) return
+  const { annotations, ref, timer } = indicator
+  indicator = null
+  clearTimeout(timer)
+  await annotations.delete(ref).catch(() => {})
+}
+
+/**
+ * Follows the editor's Show in PDF: scrolls the live PDF to the last forward-search target and
+ * marks it briefly. Called on each state poll, after the live revision is shown.
+ */
+export async function followForwardSync({ state, current, pinned, busy, feedback }) {
+  const sync = state.pdfSync
+  const target = sync?.target
+  if (!target || target.id === seenTarget) return
+  const first = seenTarget === undefined
+  const stale = Date.now() - target.at > STALE_MS
+  if (first && stale) {
+    seenTarget = target.id
+    return
+  }
+  if (pinned || busy) {
+    seenTarget = target.id
+    feedback(pinned ? 'Back to live PDF to follow Show in PDF.' : 'Finish or cancel the comment to follow Show in PDF.')
+    return
+  }
+  // Wait for the live revision to load, unless the target is too old to matter.
+  if (current?.revision !== target.revision) {
+    if (stale) seenTarget = target.id
+    return
+  }
+  seenTarget = target.id
+  const stage = current.scope.get('stage')
+  const rect = clampToPage(unionRect(target.boxes), stage.getPageBox(target.page - 1))
+  stage.reveal(target.page - 1, { rect, behavior: 'smooth', align: { x: 'keep', y: 0.4 } })
+  await clearIndicator()
+  if (sync.indicator === false) return
+  const annotations = current.scope.get('annotation')
+  const pad = 2
+  const { annotation } = await annotations.create(target.page - 1, {
+    subtype: 'square', color: '#7465d4', interiorColor: '#aa9ced', opacity: 0.3,
+    box: { x: rect.x - pad, y: rect.y - pad, width: rect.width + 2 * pad, height: rect.height + 2 * pad }
+  })
+  const mark = { annotations, ref: annotation.ref }
+  mark.timer = setTimeout(() => { if (indicator === mark) void clearIndicator() }, INDICATOR_MS)
+  indicator = mark
+}

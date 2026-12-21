@@ -1,5 +1,6 @@
 // PDF ↔ source navigation with SyncTeX: inverse search from a click in the browser review,
 // forward search from the LaTeX Review editor, and the PDF view settings the browser applies.
+import { randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from './files.mjs'
@@ -53,6 +54,36 @@ export async function inverseSync(session, input, openSource) {
   return { ...await openSource(session.workspace, source), source, approximate }
 }
 
+/** Whether `file` names a .tex file inside the worktree, relative to it. */
+const relativeTex = (file) => typeof file === 'string' && /\.tex$/i.test(file) && !path.isAbsolute(file) &&
+  !/^[A-Za-z]:/.test(file) && !file.split(/[/\\]/).includes('..')
+
+/**
+ * Where a source line landed in the latest PDF. Stores it as the browser's next target and
+ * reports how many browser previews are open to show it. With `auto` (after a build) it only
+ * runs when the after-build setting is on.
+ */
+export async function forwardSync(session, { file, line, auto = false } = {}) {
+  if (auto && session.settings?.synctexAfterBuild !== true) return { skipped: true }
+  if (!relativeTex(file) || !Number.isSafeInteger(line) || line < 1) {
+    throw new Error('Open a .tex file of this worktree to find it in the PDF.')
+  }
+  const revision = session.latest
+  if (!revision) throw new Error('Compile the document first.')
+  const snapshotFile = path.join(revision.snapshot, file)
+  const worktreeFile = path.join(session.workspace.path, file)
+  if (!(await stat(snapshotFile).catch(() => null))?.isFile()) throw new Error(`${file} is not part of the latest build.`)
+  // The editor counts lines in the saved worktree file; SyncTeX counts them in the snapshot.
+  const mapped = await stat(worktreeFile).then((info) => info.isFile(), () => false)
+    ? (await mapSnapshotLine(worktreeFile, snapshotFile, line)).line : line
+  const point = await session.syncFor(revision).forward(snapshotFile, mapped)
+  if (!point?.boxes.length) throw new Error(`SyncTeX did not find ${file} in the latest PDF.`)
+  session.synctexTarget = { id: randomUUID(), revision: revision.id, page: point.page, boxes: point.boxes, at: Date.now() }
+  const now = Date.now()
+  const viewers = [...(session.previews?.values() ?? [])].filter((preview) => preview.expires > now).length
+  return { page: point.page, viewers }
+}
+
 const choice = (value, allowed, fallback) => allowed.includes(value) ? value : fallback
 
 /** What the browser review needs from the settings and the last forward search. */
@@ -60,7 +91,19 @@ export function pdfState(session) {
   const settings = session.settings ?? {}
   return {
     pdfSync: {
-      inverseTrigger: choice(settings.synctexInverseTrigger, ['modClick', 'doubleClick', 'off'], 'modClick')
+      inverseTrigger: choice(settings.synctexInverseTrigger, ['modClick', 'doubleClick', 'off'], 'modClick'),
+      indicator: settings.synctexIndicator !== false,
+      target: session.synctexTarget ?? null
     }
   }
+}
+
+/** Panel requests for the LaTeX Review editor. `sessions` maps a review key to `Promise<{ session }>`. */
+export function registerPdfSynctex(orca, { sessions }) {
+  orca.panels.handle('synctex.forward', async ({ key, file, line, auto } = {}) => {
+    const entry = await sessions.get(key)
+    if (!entry) throw new Error('The review session expired. Compile again.')
+    entry.session.touch()
+    return forwardSync(entry.session, { file, line, auto: auto === true })
+  })
 }

@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { inverseSync, mapSnapshotLine, pdfState } from '../worker/pdf-synctex.mjs'
+import { forwardSync, inverseSync, mapSnapshotLine, pdfState, registerPdfSynctex } from '../worker/pdf-synctex.mjs'
+import { clampToPage, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
 import { createSynctex } from '../worker/synctex.mjs'
 
@@ -136,4 +137,67 @@ test('the review server routes inverse SyncTeX and serves the browser module', a
   const script = await fetch(url + 'pdf-synctex.js')
   assert.equal(script.status, 200)
   assert.match(script.headers.get('content-type'), /javascript/)
+})
+
+test('forward SyncTeX stores a browser target for the latest PDF', async (t) => {
+  const { worktree, revision, session } = await fixture(t)
+  const file = path.join('chapters', 'one.tex')
+  await assert.rejects(forwardSync(session, { file, line: 2 }), /Compile the document first/)
+  session.latest = revision
+  session.previews = new Map([['a', { expires: Date.now() + 1000 }], ['b', { expires: Date.now() - 1 }]])
+
+  const result = await forwardSync(session, { file, line: 2 })
+  assert.deepEqual(result, { page: 1, viewers: 1 })
+  const target = session.synctexTarget
+  assert.equal(target.revision, revision.id)
+  assert.equal(target.page, 1)
+  assert.equal(target.boxes.length, 1)
+  assert.ok(Math.abs(target.boxes[0].y - 132) < 0.01)
+  assert.deepEqual(pdfState(session).pdfSync.target, target)
+  assert.equal(pdfState(session).pdfSync.indicator, true)
+  session.settings = { synctexIndicator: false }
+  assert.equal(pdfState(session).pdfSync.indicator, false)
+
+  // A line added in the saved worktree file maps back to the line SyncTeX knows.
+  await writeFile(path.join(worktree, file), 'New opening.\nAlpha sentence.\nBeta sentence.\nGamma sentence.\n')
+  await forwardSync(session, { file, line: 4 })
+  assert.ok(Math.abs(session.synctexTarget.boxes[0].y - 152) < 0.01)
+  assert.notEqual(session.synctexTarget.id, target.id)
+
+  // After a build it only runs when the setting is on.
+  const before = session.synctexTarget
+  assert.deepEqual(await forwardSync(session, { file, line: 2, auto: true }), { skipped: true })
+  assert.equal(session.synctexTarget, before)
+  session.settings = { synctexAfterBuild: true }
+  assert.equal((await forwardSync(session, { file, line: 2, auto: true })).page, 1)
+
+  await assert.rejects(forwardSync(session, { file: '../x.tex', line: 1 }), /Open a \.tex file/)
+  await assert.rejects(forwardSync(session, { file: path.join(worktree, file), line: 1 }), /Open a \.tex file/)
+  await assert.rejects(forwardSync(session, { file, line: 0 }), /Open a \.tex file/)
+  await assert.rejects(forwardSync(session, { file: 'missing.tex', line: 1 }), /not part of the latest build/)
+  await writeFile(path.join(revision.snapshot, 'unused.tex'), 'Never input.\n')
+  await assert.rejects(forwardSync(session, { file: 'unused.tex', line: 1 }), /did not find unused\.tex/)
+})
+
+test('the editor reaches forward SyncTeX through a panel request', async (t) => {
+  const { revision, session } = await fixture(t)
+  session.latest = revision
+  let touched = 0
+  session.touch = () => { touched += 1 }
+  const handlers = new Map()
+  registerPdfSynctex({ panels: { handle: (name, handler) => handlers.set(name, handler) } },
+    { sessions: new Map([['k', Promise.resolve({ session })]]) })
+  const forward = handlers.get('synctex.forward')
+  assert.equal((await forward({ key: 'k', file: 'main.tex', line: 3 })).page, 1)
+  assert.equal(touched, 1)
+  assert.deepEqual(await forward({ key: 'k', file: 'main.tex', line: 3, auto: 'yes' }), { page: 1, viewers: 0 })
+  await assert.rejects(forward({ key: 'gone', file: 'main.tex', line: 3 }), /session expired/)
+})
+
+test('the browser indicator covers every box and stays on the page', () => {
+  const rect = unionRect([{ x: 72, y: 100, w: 200, h: 10 }, { x: 60, y: 112, w: 50, h: 10 }])
+  assert.deepEqual(rect, { x: 60, y: 100, width: 212, height: 22 })
+  const page = { width: 794, height: 1123, contentScale: 4 / 3, rotation: 0 }
+  assert.deepEqual(clampToPage({ x: 125, y: 10, width: 600, height: 12 }, page), { x: 125, y: 10, width: 595.5 - 125, height: 12 })
+  assert.deepEqual(clampToPage(rect, null), rect)
 })

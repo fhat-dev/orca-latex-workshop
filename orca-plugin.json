@@ -94,6 +94,20 @@
         "enum": ["modClick", "doubleClick", "off"],
         "enumLabels": ["Cmd-click or Ctrl-click", "Double-click", "Off"],
         "default": "modClick"
+      },
+      {
+        "key": "synctexAfterBuild",
+        "title": "Show the cursor in the PDF after each build",
+        "description": "After a successful build, scroll the browser PDF to the line under the cursor in the LaTeX Review editor, as Show in PDF does.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "synctexIndicator",
+        "title": "Mark the SyncTeX location in the PDF",
+        "description": "Briefly highlight the lines Show in PDF found. When off, the PDF only scrolls.",
+        "type": "boolean",
+        "default": true
       }
     ],
     "customEditors": [

@@ -1,4 +1,4 @@
-import { installInverseSync } from './pdf-synctex.js'
+import { followForwardSync, installInverseSync } from './pdf-synctex.js'
 
 const $ = (id) => document.getElementById(id)
 const viewerId = crypto.randomUUID()
@@ -509,6 +509,7 @@ async function refresh() {
     await show(state.latest)
   }
   if (current) await drawComments()
+  await followForwardSync({ state, current, pinned, busy: marking || Boolean(draft), feedback })
   const key = JSON.stringify([state.comments, state.activeProposal, state.proposals, current?.revision])
   if (key !== threadsKey) {
     const eligible = new Set(eligibleComments(active()).map(({ id }) => id))

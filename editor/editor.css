@@ -257,3 +257,7 @@ button.issue-content code { text-decoration: underline; text-underline-offset: 2
 #editor { flex: 1; min-height: 0; }
 #editor .cm-editor { height: 100%; }
 #editor .cm-scroller { font-family: var(--orca-font-mono, ui-monospace, monospace); }
+
+/* Show in PDF (forward SyncTeX): a target mark. */
+.icon-sync { position: relative; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: 50%; }
+.icon-sync::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: currentColor; }
