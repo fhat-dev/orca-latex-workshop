@@ -1,8 +1,10 @@
 // Completion logic for the LaTeX Review editor, free of CodeMirror so it can be tested in Node.
 // `complete(before, after, data, extra)` finds what the cursor is completing in the current line
-// and returns `{ from, to, options, filter }` with offsets relative to the start of `before`.
+// and returns `{ from, to, options, filter, extend }` with offsets relative to the start of
+// `before`. `to` is always the cursor, since CodeMirror filters on the text from `from` to `to`;
+// `extend` is how many characters after the cursor an accepted option also replaces.
 // Options are plain objects; `snippet` marks a CodeMirror snippet template.
-import { CLASS_PACKAGES, ENVIRONMENTS, PACKAGE_IMPLIES } from './latex-data.js'
+import { CLASS_PACKAGES, COMMANDS, ENVIRONMENTS, PACKAGE_IMPLIES } from './latex-data.js'
 
 const CITE = /\\([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
 const PATH = /\\(input|include|subfile|includeonly|includestandalone|includegraphics|includepdf|bibliography|addbibresource|addglobalbib)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
@@ -17,6 +19,8 @@ const EXTENSIONS = {
 const LISTS = new Set(['includeonly', 'bibliography'])
 const DROP_EXTENSION = new Set(['input', 'include', 'subfile', 'includeonly', 'includestandalone', 'bibliography'])
 const ENVIRONMENT = /\\(begin|end)\s*\{([a-zA-Z*@]*)$/
+// A backslash that is not itself escaped (`\\\\` is a line break), then the command's letters.
+const COMMAND = /(?<!\\)(?:\\\\)*\\([a-zA-Z@]*\*?)$/
 const REF = /\\([a-zA-Z]*ref|[cC]ref(?:range)?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 
 /** Labels defined in unsaved editor text, so a label typed a moment ago can be referenced. */
@@ -206,6 +210,31 @@ function environmentOptions(data, command, closing, extra) {
   return options
 }
 
+function commandOptions(data) {
+  const available = packageFilter(data)
+  const seen = new Set()
+  const options = []
+  for (const macro of data?.macros ?? []) {
+    if (seen.has(macro.name)) continue
+    seen.add(macro.name)
+    const mandatory = macro.mandatory ?? macro.args ?? 0
+    options.push({
+      label: '\\' + macro.name, type: 'function', detail: 'defined in project',
+      info: macro.definition || undefined,
+      ...(mandatory ? { snippet: '\\' + macro.name + '{${}}'.repeat(mandatory) } : {})
+    })
+  }
+  for (const { name, args, packages, restart } of COMMANDS) {
+    if (seen.has(name) || !available(packages)) continue
+    seen.add(name)
+    options.push({
+      label: '\\' + name, type: args ? 'function' : 'keyword', detail: packages?.split('|')[0],
+      ...(args ? { snippet: '\\' + name + args } : {}), ...(restart ? { restart: true } : {})
+    })
+  }
+  return options
+}
+
 /** Splits a comma list argument: completion replaces only the item under the cursor. */
 function lastItem(argument, end) {
   const comma = argument.lastIndexOf(',')
@@ -232,7 +261,8 @@ export function complete(before, after, data, extra = {}) {
     }
     return {
       from: before.length - environment[2].length,
-      to: before.length + (closing ? 1 : 0),
+      to: before.length,
+      extend: closing ? 1 : 0,
       options: environmentOptions(data, environment[1], false, extra)
     }
   }
@@ -240,6 +270,12 @@ export function complete(before, after, data, extra = {}) {
   if (file) {
     const from = LISTS.has(file[1]) ? lastItem(file[2], before.length).from : before.length - file[2].length
     return { from, to: before.length, options: pathOptions(data, file[1]) }
+  }
+  const command = COMMAND.exec(before)
+  if (command) {
+    // Inside a word such as \sec|tion, replace the rest of the name too.
+    const rest = /^[a-zA-Z]*/.exec(after)[0]
+    return { from: before.length - command[1].length - 1, to: before.length, extend: rest.length, options: commandOptions(data) }
   }
   const ref = REF.exec(before)
   if (ref && ref[1] !== 'href') {

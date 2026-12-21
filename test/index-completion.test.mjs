@@ -363,7 +363,8 @@ test('environment completion inserts the matching \\end and respects loaded pack
   const data = { packages: ['graphicx'], documentClass: 'article', environments: [{ name: 'note', mandatory: 1 }] }
   const begin = complete('  \\begin{it', '}', data, {})
   assert.equal(begin.from, '  \\begin{'.length)
-  assert.equal(begin.to, '  \\begin{it'.length + 1)
+  assert.equal(begin.to, '  \\begin{it'.length)
+  assert.equal(begin.extend, 1)
   const byLabel = new Map(begin.options.map((option) => [option.label, option]))
   assert.equal(byLabel.get('itemize').snippet, 'itemize}\n\t\\item ${}\n\\end{itemize}')
   assert.equal(byLabel.get('note').snippet, 'note}{${}}\n\t${}\n\\end{note}')
@@ -383,7 +384,34 @@ test('environment completion inserts the matching \\end and respects loaded pack
   const end = complete('\\end{', '}', data, { textBefore: () => text })
   // The closing brace is replaced along with the name.
   assert.deepEqual(end.options[0], { label: 'figure', type: 'type', detail: 'open', apply: 'figure}', boost: 99 })
-  assert.equal(end.to, '\\end{'.length + 1)
+  assert.equal(end.to, '\\end{'.length)
+  assert.equal(end.extend, 1)
   assert.equal(complete('\\end{', '', data, { textBefore: () => text }).options[0].apply, 'figure}')
   assert.equal(packageFilter({ packages: ['pgfplots'] })('tikz'), true)
+})
+
+test('command completion offers built-in commands for loaded packages and project macros', async () => {
+  const data = {
+    packages: ['amsmath'], documentClass: 'article',
+    macros: [{ name: 'R', args: 0, mandatory: 0, definition: '\\mathbb{R}' }, { name: 'pair', args: 2, mandatory: 1, definition: '(#1,#2)' }]
+  }
+  const result = complete('Let \\fr', 'ac', data)
+  assert.equal(result.from, 4)
+  assert.equal(result.to, 'Let \\fr'.length)
+  assert.equal(result.extend, 2)
+  const byLabel = new Map(result.options.map((option) => [option.label, option]))
+  assert.deepEqual(byLabel.get('\\R'), { label: '\\R', type: 'function', detail: 'defined in project', info: '\\mathbb{R}' })
+  assert.equal(byLabel.get('\\pair').snippet, '\\pair{${}}')
+  assert.equal(byLabel.get('\\frac').snippet, '\\frac{${}}{${}}')
+  assert.equal(byLabel.get('\\eqref').restart, true)
+  assert.equal(byLabel.get('\\alpha').snippet, undefined)
+  assert.equal(byLabel.has('\\SI'), false)
+  assert.equal(byLabel.has('\\citep'), false)
+  assert.equal(complete('a\\\\', '', data), null)
+  assert.equal(complete('\\\\\\it', '', data).from, 2)
+
+  // Through CodeMirror: snippets become apply functions, restart keeps them.
+  const wired = await editorCompletion('\\eq|', () => data)
+  const eqref = wired.options.find(({ label }) => label === '\\eqref')
+  assert.equal(typeof eqref.apply, 'function')
 })

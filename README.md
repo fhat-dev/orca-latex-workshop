@@ -93,6 +93,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - `\cite{`, `\citep{`, `\parencite{`, `\textcite{` and the other citation commands list the entries of the document's `.bib` files, found as TeX finds them. Type any words from the key or from the fields in **Citation fields to search**, in any order: `knuth 1984` finds `knuth84`. After a comma, the next key is completed.
 - `\input{`, `\include{`, `\subfile{`, `\includegraphics{`, `\includepdf{`, `\bibliography{` and `\addbibresource{` list matching files in the worktree, relative to the main document's folder as TeX expects. Images in a `\graphicspath` folder are also offered without the folder.
 - `\begin{` lists environments, including those the project defines with `\newenvironment` or `\newtheorem`, and inserts the matching `\end` with tab stops for typical arguments. Environments from a package, such as `align` from `amsmath`, appear when the document loads it. `\end{` suggests the innermost open environment first.
+- A backslash lists common commands, with tab stops for their arguments, and the macros the project defines with `\newcommand`, `\DeclareMathOperator` or `\def`. Commands from a package appear when the document loads it. Choosing `\ref`, `\cite`, `\begin` or `\includegraphics` opens the suggestions for its argument.
 
 </details>
 

@@ -30,17 +30,19 @@ export function latexCompletion({ request }) {
     return data || !loading ? Promise.resolve(data) : loading.then(() => data)
   }
 
-  function toCompletion(option) {
+  // `extend` characters after the cursor are replaced too, such as an auto-closed brace.
+  function toCompletion(option, extend) {
     const { snippet, restart, ...rest } = option
     const completion = snippet ? snippetCompletion(snippet, rest) : rest
-    if (!restart) return completion
+    if (!restart && !extend) return completion
     const insert = completion.apply ?? completion.label
     return {
       ...completion,
       apply(view, picked, from, to) {
-        if (typeof insert === 'function') insert(view, picked, from, to)
-        else view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, userEvent: 'input.complete' })
-        startCompletion(view)
+        const end = Math.min(view.state.doc.length, to + extend)
+        if (typeof insert === 'function') insert(view, picked, from, end)
+        else view.dispatch({ changes: { from, to: end, insert }, selection: { anchor: from + insert.length }, userEvent: 'input.complete' })
+        if (restart) startCompletion(view)
       }
     }
   }
@@ -61,7 +63,7 @@ export function latexCompletion({ request }) {
     return {
       from: line.from + result.from,
       to: line.from + result.to,
-      options: result.options.map(toCompletion),
+      options: result.options.map((option) => toCompletion(option, result.extend ?? 0)),
       filter: result.filter !== false
     }
   }
