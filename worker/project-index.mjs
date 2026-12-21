@@ -78,17 +78,25 @@ async function insideFile(worktree, candidate) {
 /**
  * Indexes the project whose main document is `rootFile` (relative to the worktree `root`).
  * Optional: `auxFile` (absolute path of the last build's .aux; defaults to one beside the root),
- * `kpsewhich` (absolute path, to find .bib files outside the worktree), `bibMaxBytes`.
+ * `kpsewhich` (absolute path, to find .bib files outside the worktree), `bibMaxBytes`, and
+ * `overrides` ({ [worktree-relative path]: text }, e.g. an editor's unsaved buffer, used instead of
+ * the saved file; the file must still exist).
  */
-export async function indexProject({ root, rootFile, signal, auxFile, kpsewhich, bibMaxBytes = DEFAULT_BIB_BYTES }) {
+export async function indexProject({
+  root, rootFile, signal, auxFile, kpsewhich, bibMaxBytes = DEFAULT_BIB_BYTES, overrides = {}
+}) {
   const worktree = await realpath(root)
   const rootPath = await insideFile(worktree, path.resolve(worktree, rootFile))
   if (!rootPath) throw new Error('The LaTeX root document is not a file inside this worktree.')
   const rootDir = path.dirname(rootPath)
   const index = {
     files: [], labels: [], bib: [], macros: [], packages: [], sections: [], floats: [], graphics: [],
-    glossary: [], environments: [], graphicsPaths: [], documentClass: null, bibFiles: [], missing: []
+    glossary: [], environments: [], graphicsPaths: [], documentClass: null, bibFiles: [], missing: [],
+    includes: []
   }
+  const replaced = new Map(Object.entries(overrides ?? {})
+    .filter(([, text]) => typeof text === 'string')
+    .map(([name, text]) => [name.split(path.sep).join('/').replace(/^\.\//, ''), text]))
   const visited = new Set()
   const bibRequests = []
   const relative = (file) => path.relative(worktree, file).split(path.sep).join('/')
@@ -113,9 +121,10 @@ export async function indexProject({ root, rootFile, signal, auxFile, kpsewhich,
     if (visited.has(file) || visited.size >= MAX_FILES) return
     visited.add(file)
     index.files.push({ path: relative(file), kind: kindOf(file) })
-    const info = await stat(file).catch(() => null)
+    const override = replaced.get(relative(file))
+    const info = override === undefined ? await stat(file).catch(() => null) : { size: override.length }
     if (!info || info.size > MAX_TEX_BYTES) return
-    const raw = await readFile(file, 'utf8').catch(() => null)
+    const raw = override ?? await readFile(file, 'utf8').catch(() => null)
     if (raw === null) return
     const text = cleanTex(raw)
     const starts = lineStarts(text)
@@ -290,8 +299,10 @@ export async function indexProject({ root, rootFile, signal, auxFile, kpsewhich,
           directories = name === 'subfile' ? [fileDir, baseDir] : [baseDir, fileDir]
         }
         const found = await resolveTex(target, directories)
-        if (found) await visit(found, nextBase)
-        else index.missing.push({ path: target, ...at })
+        if (found && !visited.has(found)) {
+          index.includes.push({ ...at, target: relative(found) })
+          await visit(found, nextBase)
+        } else if (!found) index.missing.push({ path: target, ...at })
       }
     }
     for (const float of floatStack) index.floats.push(float)
@@ -339,7 +350,7 @@ export async function indexProject({ root, rootFile, signal, auxFile, kpsewhich,
       continue
     }
     const name = isInside(worktree, found) ? relative(found) : found
-    const text = await readFile(found, 'utf8').catch(() => null)
+    const text = replaced.get(name) ?? await readFile(found, 'utf8').catch(() => null)
     if (text === null) continue
     index.bibFiles.push(name)
     index.files.push({ path: name, kind: 'bib' })

@@ -169,6 +169,27 @@ test('indexProject follows inputs and collects the project index', async (t) => 
   ])
   assert.deepEqual(index.bib.map(({ key, file, line }) => [key, file, line]), [['knuth', 'refs.bib', 1]])
   assert.deepEqual(index.missing.map(({ path, line }) => [path, line]), [['missing', 19], ['absent.bib', 24]])
+  // The cyclic \\input in chapters/one.tex is not followed again.
+  assert.deepEqual(index.includes, [
+    { file: 'main.tex', line: 16, target: 'chapters/one.tex' },
+    { file: 'main.tex', line: 17, target: 'chapters/two.tex' },
+    { file: 'main.tex', line: 18, target: 'parts/three.tex' },
+    { file: 'parts/three.tex', line: 1, target: 'parts/four.tex' }
+  ])
+})
+
+test('indexProject reads unsaved text from overrides instead of the saved file', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\documentclass{article}\n\\input{ch}\n',
+    'ch.tex': '\\label{saved}\n',
+    'refs.bib': '@misc{saved, title={x}}\n'
+  })
+  const index = await indexProject({
+    root, rootFile: 'main.tex',
+    overrides: { 'ch.tex': '\n\\label{unsaved}\n\\bibliography{refs}\n', 'refs.bib': '@misc{draft, title={y}}\n' }
+  })
+  assert.deepEqual(index.labels.map(({ name, line }) => [name, line]), [['unsaved', 2]])
+  assert.deepEqual(index.bib.map(({ key }) => key), ['draft'])
 })
 
 test('indexProject adds numbers from the build aux, including chapter aux files', async (t) => {
