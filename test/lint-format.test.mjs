@@ -223,3 +223,17 @@ test('the save hook finds the folder of a worktree-relative path', async () => {
   assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: '../escape.tex' }), undefined)
   assert.equal(await fileFolder(orca, { workspaceId: null, path: 'main.tex' }), undefined)
 })
+
+test('parenthesised @string and @preamble keep parentheses inside strings and groups', () => {
+  const options = bibFormatOptions({})
+  const input = '@string(foo = "a)b")\n@preamble( "see (a) here" )\n@string(bar = {x)y})\n@misc(k, title = "t(1)")\n'
+  assert.equal(formatBibtex(input, options),
+    '@string(foo = "a)b")\n\n@preamble( "see (a) here" )\n\n@string(bar = {x)y})\n\n@misc{k,\n  title = {t(1)}\n}\n')
+  assert.throws(() => formatBibtex('@string(foo = "a"', options), /Unbalanced parentheses/)
+})
+
+test('an entry commented out with % stays commented out', () => {
+  const input = '% @article{old, title={Old}}\n%   author = {X}}\n@misc{new, title={New}}\n'
+  assert.equal(formatBibtex(input, bibFormatOptions({})),
+    '% @article{old, title={Old}}\n%   author = {X}}\n\n@misc{new,\n  title = {New}\n}\n')
+})

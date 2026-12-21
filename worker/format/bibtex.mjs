@@ -67,8 +67,10 @@ export function parseBibtex(text) {
     const header = /@\s*([A-Za-z][\w-]*)\s*([{(])/y
     header.lastIndex = next
     const match = header.exec(text)
-    // An @ in free text (an e-mail address) is not an entry.
-    if (!match) {
+    // An @ in free text (an e-mail address) is not an entry, and neither is one after % on the
+    // same line: an entry someone commented out stays commented out.
+    const lineStart = text.lastIndexOf('\n', next) + 1
+    if (!match || text.slice(lineStart, next).includes('%')) {
       at = next + 1
       continue
     }
@@ -78,7 +80,7 @@ export function parseBibtex(text) {
     const close = open === '{' ? '}' : ')'
     const lower = type.toLowerCase()
     if (lower === 'comment' || lower === 'preamble' || lower === 'string') {
-      const end = skipBalanced(text, header.lastIndex - 1, open, close)
+      const end = skipBalanced(text, header.lastIndex - 1, open)
       items.push({ kind: 'raw', type, raw: text.slice(next, end) })
       at = textStart = end
       continue
@@ -96,18 +98,33 @@ function fail(text, at, message) {
   throw new BibParseError(`${message} on line ${line}.`)
 }
 
-/** End (exclusive) of the group opened at `start`, counting nested braces. */
-function skipBalanced(text, start, open, close) {
-  let depth = 0
+/**
+ * End (exclusive) of the group opened at `start`. A brace group counts nested braces. A
+ * parenthesis group also skips "…" strings and {…} groups and counts nested parentheses outside
+ * them, so `@string(a = "x)y")` ends at its last parenthesis.
+ */
+function skipBalanced(text, start, open) {
+  if (open === '{') {
+    let depth = 0
+    for (let i = start; i < text.length; i += 1) {
+      if (text[i] === '{') depth += 1
+      else if (text[i] === '}' && --depth === 0) return i + 1
+    }
+    fail(text, start, 'Unbalanced braces')
+  }
+  let parens = 0
+  let braces = 0
+  let quoted = false
   for (let i = start; i < text.length; i += 1) {
     const char = text[i]
-    if (char === '{' || (open === '(' && char === '(' && depth === 0 && i === start)) depth += 1
-    else if (char === '}' || (close === ')' && char === ')' && depth === 1)) {
-      depth -= 1
-      if (depth === 0) return i + 1
-    }
+    if (char === '{') braces += 1
+    else if (char === '}') {
+      if (--braces < 0) break
+    } else if (braces === 0 && char === '"') quoted = !quoted
+    else if (braces === 0 && !quoted && char === '(') parens += 1
+    else if (braces === 0 && !quoted && char === ')' && --parens === 0) return i + 1
   }
-  fail(text, start, 'Unbalanced braces')
+  fail(text, start, 'Unbalanced parentheses')
 }
 
 function skipSpace(text, at) {
@@ -153,7 +170,7 @@ function parseEntry(text, at, close) {
 function parseValuePart(text, at, key) {
   const char = text[at]
   if (char === '{') {
-    const end = skipBalanced(text, at, '{', '}')
+    const end = skipBalanced(text, at, '{')
     return { value: { kind: 'braces', text: text.slice(at + 1, end - 1) }, end }
   }
   if (char === '"') {
