@@ -101,7 +101,44 @@
         "default": "",
         "placeholder": "-n22 -n30",
         "maxLength": 500
+      },
+      {
+        "key": "bibFormatOnSave",
+        "title": "Format .bib files on save",
+        "description": "When you save a .bib file in Orca's editor, put each field on its own line with a consistent indent, case and braces. Files that cannot be parsed are saved unchanged.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "bibFormatSortBy",
+        "title": ".bib sort order",
+        "description": "Sort entries when formatting, by a comma-separated list of key, type, or field names; add -desc for descending, such as year-desc, key. Leave empty to keep the order.",
+        "type": "string",
+        "default": "",
+        "placeholder": "year-desc, key",
+        "maxLength": 200
+      },
+      {
+        "key": "bibFormatFirstFields",
+        "title": ".bib first fields",
+        "description": "Fields to put first in each entry, in this order, such as author, title, year. Other fields keep their order.",
+        "type": "string",
+        "default": "",
+        "placeholder": "author, title, year",
+        "maxLength": 300
+      },
+      {
+        "key": "bibFormatOptions",
+        "title": ".bib format options",
+        "description": "Advanced: indent=2 or tab, align=true to line up the = signs, case=lower, upper or keep, trailingComma=true, surround=braces, quotes or keep, duplicates=comment to wrap repeated keys in @comment.",
+        "type": "string",
+        "default": "",
+        "placeholder": "indent=2, align=true",
+        "maxLength": 300
       }
+    ],
+    "hooks": [
+      { "event": "editor.save.before" }
     ],
     "customEditors": [
       {

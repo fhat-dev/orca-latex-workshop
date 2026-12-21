@@ -66,6 +66,10 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
 | Lint with ChkTeX | Off | Checks the saved document and its inputs with ChkTeX after each build |
 | ChkTeX options | (none) | Extra ChkTeX options, such as `-n22 -n30`; output and file options are ignored |
+| Format .bib files on save | Off | Tidies a `.bib` file when you save it in Orca's editor |
+| .bib sort order | (none) | Sorts entries on save, such as `year-desc, key`; empty keeps the order |
+| .bib first fields | (none) | Fields to put first in each entry, such as `author, title, year` |
+| .bib format options | (none) | `indent=2` or `tab`, `align=true`, `case=lower`, `upper` or `keep`, `trailingComma=true`, `surround=braces`, `quotes` or `keep`, `duplicates=comment` |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -88,6 +92,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 - Turn on **Lint with ChkTeX** to check the document after each build. ChkTeX reads the saved main document and the files it inputs, and its warnings appear under **Lint** in the build log, with file, line and column. Click one to jump there. A `.chktexrc` beside the main document is read too.
 - Lint warnings are included when you send a build to the diagnosis agent. If ChkTeX is not installed or fails, the Lint group says so and the build is unaffected.
+- Turn on **Format .bib files on save** to tidy bibliography files when you save them in Orca's editor: one field per line, a two-space indent, lowercase entry types and field names, and values in braces. Comments, `@string`, `@preamble` and `@comment` are kept. The other `.bib` settings add sorting, a field order, aligned `=` signs, quotes instead of braces and `@comment` around repeated keys. A file that cannot be parsed is saved unchanged, and the reason is in the plugin log.
 
 </details>
 

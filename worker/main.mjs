@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
+import { registerFormatHooks } from './format/hooks.mjs'
 import { git, isInside } from './files.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
@@ -31,6 +32,8 @@ export default async function activate(orca) {
   })
   settingsUpdate = settingsUpdate.then(refreshSettings)
   await settingsUpdate
+
+  const formatHooks = registerFormatHooks(orca, () => settings)
 
   async function workspace(id) {
     const { workspaces } = await orca.host.call('workspace.list')
@@ -152,6 +155,7 @@ export default async function activate(orca) {
 
   close = async () => {
     settingsSubscription.dispose()
+    formatHooks.dispose()
     for (const result of await Promise.allSettled(sessions.values())) {
       if (result.status === 'fulfilled') result.value.session.close()
     }
