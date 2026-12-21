@@ -235,10 +235,10 @@ test('outline.tree uses the floats setting the editor sends', async (t) => {
 
 test('creating a missing input target refreshes the cached index', async (t) => {
   const root = await project(t, { 'main.tex': '\\input{chapters/later}\n', 'chapters/other.tex': '' })
-  await age(root, 'main.tex', 'chapters/other.tex')
+  await age(root, 'main.tex', 'chapters/other.tex', 'chapters', '.')
   const session = { workspace: { path: root }, root: 'main.tex', latest: null, signal: undefined }
   const before = await indexSession(session)
-  assert.notEqual(await indexSession(session), before)
+  assert.equal(await indexSession(session), before)
   await writeFile(path.join(root, 'chapters/later.tex'), '\\section{Later}\\label{sec:later}\n')
   const after = await indexSession(session)
   assert.deepEqual(after.labels.map(({ name }) => name), ['sec:later'])
@@ -249,4 +249,16 @@ test('a file saved during indexing is not cached', async (t) => {
   const session = { workspace: { path: root }, root: 'main.tex', latest: null, signal: undefined }
   const first = await indexSession(session)
   assert.notEqual(await indexSession(session), first)
+})
+
+test('the cache survives missing bibliographies and future mtimes', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\input{glyphtounicode}\n\\bibliography{IEEEabrv,refs}\n\\section{A}\n', 'refs.bib': ''
+  })
+  await age(root, 'refs.bib', '.')
+  const future = new Date(Date.now() + 3_600_000)
+  await utimes(path.join(root, 'main.tex'), future, future)
+  const session = { workspace: { path: root }, root: 'main.tex', latest: null, signal: undefined }
+  const first = await indexSession(session)
+  assert.equal(await indexSession(session), first)
 })

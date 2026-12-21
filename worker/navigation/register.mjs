@@ -20,8 +20,38 @@ async function stamp(file) {
   return info ? { key: `${info.mtimeMs}:${info.size}`, time: info.mtimeMs } : { key: null, time: 0 }
 }
 
-async function stamps(root, index) {
-  const list = index.files.map(({ path: file }) => path.join(root, file))
+const MISSING_EXPIRY_MS = 30_000
+
+// A missing \input target that may appear later: no size or file limit reason, not a .bib.
+function missingInputs(index) {
+  return (index.missing ?? []).filter((item) => !item?.reason && typeof item?.path === 'string' &&
+    !/\.bib$/i.test(item.path) && typeof item.file === 'string')
+}
+
+async function nearestFolder(root, target) {
+  let folder = path.dirname(target)
+  while (isInside(root, folder) && folder !== root) {
+    if ((await stat(folder).catch(() => null))?.isDirectory()) return folder
+    folder = path.dirname(folder)
+  }
+  return root
+}
+
+/**
+ * Every indexed file, plus the nearest existing folder of each missing \input target (looked
+ * up from the root file's folder and the including file's folder): creating the target
+ * changes that folder's mtime.
+ */
+async function stamps(root, rootFile, index) {
+  const files = new Set(index.files.map(({ path: file }) => path.join(root, file)))
+  const rootDir = path.dirname(path.resolve(root, rootFile))
+  for (const item of missingInputs(index)) {
+    for (const base of [rootDir, path.dirname(path.resolve(root, item.file))]) {
+      const target = path.resolve(base, item.path)
+      if (isInside(root, target)) files.add(await nearestFolder(root, target))
+    }
+  }
+  const list = [...files]
   return { list, values: await Promise.all(list.map(stamp)) }
 }
 
@@ -47,17 +77,20 @@ export async function indexSession(session, { file, text } = {}) {
   const previous = cache.get(session)
   if (previous && previous.build === session.latest?.id && previous.rootFile === session.root &&
       previous.override?.[0] === override?.[0] && previous.override?.[1] === override?.[1] &&
-      await unchanged(previous)) {
+      Date.now() < previous.expires && await unchanged(previous)) {
     return previous.index
   }
   const build = session.latest?.id
   const started = Date.now()
   const index = await indexProject({ root, rootFile: session.root, signal: session.signal, auxFile, overrides })
-  const current = await stamps(root, index)
-  // Don't cache while an \input target is missing (creating it changes no indexed file), or
-  // when a file was written while indexing and may not match what was read.
-  if (!index.missing?.length && current.values.every(({ time }) => time < started - 1000)) {
-    cache.set(session, { build, rootFile: session.root, override, index, stamps: current })
+  const current = await stamps(root, session.root, index)
+  // Don't cache when a file was written while indexing and may not match what was read. A
+  // future mtime (clock skew) counts as old.
+  const finished = Date.now()
+  if (current.values.every(({ time }) => time < started - 1000 || time > finished + 1000)) {
+    // Folder stamps may miss a missing \import target, so those projects re-index now and then.
+    const expires = missingInputs(index).length ? finished + MISSING_EXPIRY_MS : Infinity
+    cache.set(session, { build, rootFile: session.root, override, index, stamps: current, expires })
   } else {
     cache.delete(session)
   }
