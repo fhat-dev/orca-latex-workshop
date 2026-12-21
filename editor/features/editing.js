@@ -55,6 +55,8 @@ export function editingBindings(settings, { context = () => ({}), notify = () =>
       ...chord('h', commands.selectSection),
       ...chord('[', commands.shiftSections(-1)),
       ...chord(']', commands.shiftSections(1)),
+      ...chord('d', commands.selectEnvironmentNames),
+      ...chord('o', commands.insertRootComment(context, notify)),
       ...Object.entries(commands.FONT_KEYS).flatMap(([key, [text, math]]) => chord(key, commands.toggleFont(text, math)))
     )
   }

@@ -420,3 +420,74 @@ export function shiftSections(step) {
     return true
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Environment names and the root comment
+
+/** Select the names in both `\begin{…}` and `\end{…}` of the environment around the cursor, so typing renames both. */
+export function selectEnvironmentNames({ state, dispatch }) {
+  const pairs = pairEnvironments(state.doc.toString())
+  const pair = enclosingPairs(pairs, state.selection.main.head).filter(({ kind, close }) => kind === 'env' && close).at(-1)
+  if (!pair) return false
+  dispatch(state.update({
+    selection: EditorSelection.create([
+      EditorSelection.range(pair.open.nameFrom, pair.open.nameTo),
+      EditorSelection.range(pair.close.nameFrom, pair.close.nameTo)
+    ], 0),
+    scrollIntoView: true,
+    userEvent: 'select'
+  }))
+  return true
+}
+
+/** POSIX path from folder `from` to file `to`, both relative to the same root. */
+export function relativePath(from, to) {
+  const parts = (value) => value.replaceAll('\\', '/').split('/').filter((part) => part && part !== '.')
+  const source = parts(from)
+  const target = parts(to)
+  let shared = 0
+  while (shared < source.length && shared < target.length - 1 && source[shared] === target[shared]) shared += 1
+  return [...source.slice(shared).map(() => '..'), ...target.slice(shared)].join('/')
+}
+
+const MAGIC_ROOT = /^\s*%\s*!\s*TEX\s+root\s*=/i
+const ROOT_SEARCH_LINES = 20
+
+/**
+ * Insert `% !TEX root = <main document>` on the first line, or update an existing one near the
+ * top. `context()` gives `{ root, sourceFile }` relative to the worktree; `notify` explains why
+ * nothing changed.
+ */
+export function insertRootComment(context, notify = () => {}) {
+  return ({ state, dispatch }) => {
+    if (state.readOnly) return false
+    const { root, sourceFile } = context() ?? {}
+    const normal = (value) => value?.replaceAll('\\', '/')
+    if (!root) {
+      notify('Choose the main document first.')
+      return true
+    }
+    if (!sourceFile) {
+      notify('Workshop could not tell which file in the worktree this editor shows.')
+      return true
+    }
+    if (normal(root) === normal(sourceFile)) {
+      notify('This file is the main document.')
+      return true
+    }
+    const folder = normal(sourceFile).split('/').slice(0, -1).join('/')
+    const comment = `% !TEX root = ${relativePath(folder, root)}`
+    for (let number = 1; number <= Math.min(ROOT_SEARCH_LINES, state.doc.lines); number += 1) {
+      const line = state.doc.line(number)
+      if (!MAGIC_ROOT.test(line.text)) continue
+      if (line.text.trim() === comment) {
+        notify('This file already names its main document.')
+        return true
+      }
+      dispatch(state.update({ changes: { from: line.from, to: line.to, insert: comment }, scrollIntoView: true, userEvent: 'input' }))
+      return true
+    }
+    dispatch(state.update({ changes: { from: 0, insert: textOf(state, comment + '\n') }, userEvent: 'input' }))
+    return true
+  }
+}

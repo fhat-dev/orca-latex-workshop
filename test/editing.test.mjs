@@ -237,3 +237,29 @@ test('promote and demote shift sectioning commands on the selected lines', () =>
   assert.equal(run(demote, 'plain|'), null)
   assert.equal(run(demote, '\\sectionmark{x}|'), null)
 })
+
+test('select both environment names', () => {
+  assert.equal(run(commands.selectEnvironmentNames, '\\begin{a}\n\\begin{itemize} x| \\end{itemize}\n\\end{a}'),
+    '\\begin{a}\n\\begin{«itemize»} x \\end{«itemize»}\n\\end{a}')
+  assert.equal(run(commands.selectEnvironmentNames, '\\[ x| \\]'), null)
+})
+
+test('the root comment points from the file to the main document', () => {
+  assert.equal(commands.relativePath('chapters', 'main.tex'), '../main.tex')
+  assert.equal(commands.relativePath('', 'paper/main.tex'), 'paper/main.tex')
+  assert.equal(commands.relativePath('paper/sections', 'paper/main.tex'), '../main.tex')
+  assert.equal(commands.relativePath('a\\b', 'a\\c\\main.tex'), '../c/main.tex')
+  const messages = []
+  const notify = (message) => messages.push(message)
+  const insert = (root, sourceFile) => commands.insertRootComment(() => ({ root, sourceFile }), notify)
+  assert.equal(run(insert('main.tex', 'chapters/intro.tex'), 'Text|'), '% !TEX root = ../main.tex\nText|')
+  assert.equal(run(insert('main.tex', 'chapters/intro.tex'), '%!tex root=old.tex\nText|'), '% !TEX root = ../main.tex\nText|')
+  assert.equal(run(insert('main.tex', 'main.tex'), 'Text|'), 'Text|')
+  assert.equal(run(insert(null, 'a.tex'), 'Text|'), 'Text|')
+  assert.equal(run(insert('main.tex', null), 'Text|'), 'Text|')
+  assert.equal(run(insert('main.tex', 'b.tex'), '% !TEX root = main.tex\n|'), '% !TEX root = main.tex\n|')
+  assert.equal(messages.length, 4)
+  let state = stateOf('Text', { lineBreak: '\r\n' })
+  insert('main.tex', 'c/b.tex')({ state, dispatch: (tr) => { state = tr.state } })
+  assert.equal(state.sliceDoc(), '% !TEX root = ../main.tex\r\nText')
+})
