@@ -283,7 +283,13 @@ function lastItem(argument, end) {
   return { from: end - item.length + lead, query: item.trimStart() }
 }
 
+/** True when the cursor is inside a `%` comment: a `%` not escaped by an odd run of backslashes. */
+export function inComment(before) {
+  return /(?:^|[^\\])(?:\\\\)*%/.test(before)
+}
+
 export function complete(before, after, data, extra = {}) {
+  if (inComment(before)) return null
   const cite = CITE.exec(before)
   if (cite) {
     const { from, query } = lastItem(cite[2], before.length)

@@ -463,3 +463,10 @@ test('glossary, package and class names complete in their commands', () => {
   assert.ok(packages.options.some(({ label }) => label === 'hyperref'))
   assert.ok(complete('\\documentclass[11pt]{', '', data).options.some(({ label }) => label === 'beamer'))
 })
+
+test('no completion inside comments', () => {
+  assert.equal(complete('% see \\ref{', '', sample), null)
+  assert.equal(complete('text % \\sec', '', null), null)
+  assert.ok(complete('50\\% see \\ref{', '', sample))
+  assert.equal(complete('\\\\% \\ref{', '', sample), null)
+})
