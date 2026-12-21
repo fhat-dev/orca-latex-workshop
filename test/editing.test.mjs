@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EditorSelection, EditorState, indentUnit } from '../editor/vendor/codemirror.mjs'
+import { basicSetup, EditorSelection, EditorState, indentUnit, keymap } from '../editor/vendor/codemirror.mjs'
 import * as commands from '../editor/features/editing-commands.js'
 import { lexLatex, mathModeAt, pairEnvironments, sectionHeadings } from '../editor/features/latex-structure.js'
-import { chord, editingBindings, editSettings, EDIT_DEFAULTS } from '../editor/features/editing.js'
+import { chord, editingBindings, editSettings, EDIT_DEFAULTS, latexEditing } from '../editor/features/editing.js'
 
 // Documents in these tests mark the cursor with `|` and a selection with `«…»` (anchor first).
 function stateOf(marked, { lineBreak = '\n' } = {}) {
@@ -262,4 +262,18 @@ test('the root comment points from the file to the main document', () => {
   let state = stateOf('Text', { lineBreak: '\r\n' })
   insert('main.tex', 'c/b.tex')({ state, dispatch: (tr) => { state = tr.state } })
   assert.equal(state.sliceDoc(), '% !TEX root = ../main.tex\r\nText')
+})
+
+test('editing chords never clash with a plain binding in the editor setup', () => {
+  // CodeMirror throws on the first key press when a key is both a binding and a chord prefix.
+  const all = { editItemOnEnter: true, editShortcuts: true }
+  const state = EditorState.create({ extensions: [basicSetup, latexEditing({ settings: null }), keymap.of(editingBindings(editSettings(all)))] })
+  for (const platform of ['key', 'mac', 'win', 'linux']) {
+    const keys = state.facet(keymap).flat().map((binding) => binding[platform] ?? binding.key).filter(Boolean)
+    const prefixes = new Set(keys.flatMap((key) => {
+      const strokes = key.split(/ (?!$)/)
+      return strokes.slice(1).map((_, index) => strokes.slice(0, index + 1).join(' '))
+    }))
+    for (const key of keys) assert.ok(!prefixes.has(key), `${platform}: ${key} is both a binding and a chord prefix`)
+  }
 })
