@@ -216,3 +216,27 @@ printf '%%PDF-1.4' > "$out/main.pdf"`
   assert.equal((await build({ buildCleanAndRetry: true })).revision, undefined)
   assert.equal(await runs(), 4)
 })
+
+test('a subfile builds alone, through its main document, or asks', async (t) => {
+  const { discoverReviewRoot } = await import('../worker/discover.mjs')
+  const { subfileMain } = await import('../worker/subfiles.mjs')
+  assert.equal(subfileMain('% x\n\\documentclass[ ../main ]{subfiles}\n'), '../main')
+  assert.equal(subfileMain('% \\documentclass[../main]{subfiles}\n\\documentclass{article}'), null)
+  const worktree = await tempDir(t, 'orca-build-subfiles-')
+  await mkdir(path.join(worktree, 'chapters'))
+  const main = '\\documentclass{book}\n\\usepackage{subfiles}\n'
+  const chapter = '\\documentclass[../main]{subfiles}\n\\begin{document}Hi\\end{document}\n'
+  const orphan = '\\documentclass[../../outside.tex]{subfiles}\n'
+  await writeFile(path.join(worktree, 'main.tex'), main)
+  await writeFile(path.join(worktree, 'chapters', 'one.tex'), chapter)
+  await writeFile(path.join(worktree, 'chapters', 'orphan.tex'), orphan)
+  const one = path.join('chapters', 'one.tex')
+  const discover = (text, subfiles) => discoverReviewRoot(worktree, text, true, { subfiles })
+  assert.equal((await discover(chapter)).root, one)
+  assert.equal((await discover(chapter, 'subfile')).root, one)
+  assert.equal((await discover(chapter, 'main')).root, 'main.tex')
+  assert.deepEqual(await discover(chapter, 'ask'), { root: null, roots: [one, 'main.tex'], sourceFile: one })
+  // A main document outside the worktree, or missing, falls back to the subfile.
+  assert.equal((await discover(orphan, 'main')).root, path.join('chapters', 'orphan.tex'))
+  assert.equal((await discover(main, 'main')).root, 'main.tex')
+})

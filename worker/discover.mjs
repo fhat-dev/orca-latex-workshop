@@ -2,6 +2,7 @@
 import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from './files.mjs'
+import { subfileRoots } from './subfiles.mjs'
 
 const SKIP_DIRS = new Set(['node_modules', 'build', 'dist', 'out', 'target', 'vendor', '__pycache__'])
 const MAX_DEPTH = 6
@@ -43,7 +44,7 @@ export async function findDocuments(root, { all = false } = {}) {
 }
 
 // Orca's custom editor exposes the document contents without its path.
-export async function discoverReviewRoot(worktree, prefix, complete) {
+export async function discoverReviewRoot(worktree, prefix, complete, { subfiles } = {}) {
   const documents = await findDocuments(worktree, { all: true })
   const candidates = await Promise.all(documents.map(async ({ path: file, rel }) => ({
     file, rel, head: await readHead(file, 64 * 1024).catch(() => null)
@@ -70,7 +71,7 @@ export async function discoverReviewRoot(worktree, prefix, complete) {
       }
     }
     if (DOCUMENTCLASS.test(head)) {
-      choices.add(rel)
+      for (const choice of await subfileRoots(worktree, file, rel, head, subfiles)) choices.add(choice)
       continue
     }
     let directory = path.dirname(file)

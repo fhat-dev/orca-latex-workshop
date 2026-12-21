@@ -68,6 +68,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | External build output folder | (none) | Where that command writes the PDF, relative to the main document |
 | Auxiliary files to clean | LaTeX Workshop's list | File names **Clean aux files** removes, with `*`, `?` and `%DOCFILE%` |
 | Clean and retry failed builds | Off | Builds once more without auxiliary files copied from the worktree |
+| Build a subfile | On its own | For a `subfiles` document: build it alone, build its main document, or ask |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -82,6 +83,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
 - While a build runs, **Compile** becomes **Stop build**. **LaTeX: Stop build** in Orca's command palette stops every build in the current worktree. Stopping ends the TeX tools the build started and keeps the last PDF.
+- A file that starts with `\documentclass[../main.tex]{subfiles}` builds on its own by default. Set **Build a subfile** to **Main document** to build the file it names instead, or to **Ask** to choose each time you open it.
 - Workshop builds a copy of your saved files and writes nothing into the worktree. Auxiliary files left there by other tools (a terminal `latexmk`, another editor) are copied into every build, and a stale `.aux` can break it. **Clean aux files** in the build log, or **LaTeX: Clean auxiliary files** in the command palette, removes them from the main document's folder and from subfolders with `.tex` files. It never removes a file Git tracks, and doesn't follow links. **Clean and retry failed builds** instead builds once more without those files when a build fails, leaving your worktree as it is.
 - **External build command** replaces `latexmk` and the engine with your own program, for example `make pdf` or `./build.sh %DOC%`. It runs from the root of the build snapshot, never through a shell, so quote arguments with spaces. Placeholders follow VS Code's LaTeX Workshop: `%DOC%` (main document without extension), `%DOC_EXT%`, `%DOCFILE%` (file name without extension), `%DOCFILE_EXT%`, `%DIR%`, `%OUTDIR%`, `%TMPDIR%`, `%WORKSPACE_FOLDER%`, `%RELATIVE_DIR%` and `%RELATIVE_DOC%`. Workshop then reads `<document>.pdf`, its `.synctex.gz` and `.log` from `%OUTDIR%`, or else from the document's folder. Set **External build output folder** when the command writes somewhere else, such as `build`.
 - Direct builds create output directories for nested chapters. Keep document inputs inside the worktree and use relative paths for reproducible snapshots.

@@ -119,6 +119,15 @@
         "description": "When a build fails and the worktree has auxiliary files from another tool, build once more without them. Your files are not changed.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "buildSubfiles",
+        "title": "Build a subfile",
+        "description": "For a file written with the subfiles package: build it on its own, build its main document, or ask each time you open it.",
+        "type": "string",
+        "enum": ["subfile", "main", "ask"],
+        "enumLabels": ["On its own", "Main document", "Ask"],
+        "default": "subfile"
       }
     ],
     "commands": [
