@@ -142,8 +142,9 @@ export function navigationExtensions(host) {
     foldingSlot.of(latexFolding),
     expandHistory,
     Prec.high(keymap.of([
-      { key: 'Shift-Alt-ArrowRight', run: expandSelection },
-      { key: 'Shift-Alt-ArrowLeft', run: shrinkSelection },
+      // VS Code's keys; on macOS Shift-Option-Arrow stays "select by word".
+      { key: 'Shift-Alt-ArrowRight', mac: 'Ctrl-Shift-Cmd-ArrowRight', run: expandSelection },
+      { key: 'Shift-Alt-ArrowLeft', mac: 'Ctrl-Shift-Cmd-ArrowLeft', run: shrinkSelection },
       { key: 'F12', run: (view) => definitionAtCursor(view, host) }
     ])),
     definitionClick(host),
@@ -197,6 +198,7 @@ export function startNavigation(view, host) {
   let dirty = true
   let loading = false
   let timer
+  let editTimer
   let current = -1
 
   void applySettings(view)
@@ -263,12 +265,15 @@ export function startNavigation(view, host) {
     loadedBuild = build
     try {
       const text = view.state.doc.toString()
+      const floats = await orca.settings.get('outlineFloats').catch(() => true)
       const result = await orca.plugin.request('outline.tree', {
-        key: context.key, file: context.sourceFile ?? null, text: text.length <= MAX_BUFFER ? text : null
+        key: context.key, file: context.sourceFile ?? null, text: text.length <= MAX_BUFFER ? text : null,
+        floats: floats !== false
       })
       items = result.items
       render()
     } catch (error) {
+      dirty = true
       status.hidden = false
       status.textContent = error.message
     } finally {
@@ -281,16 +286,25 @@ export function startNavigation(view, host) {
     toggle.setAttribute('aria-expanded', String(open))
     remember(open)
     clearInterval(timer)
+    clearTimeout(editTimer)
     if (open) {
       dirty = true
       void refresh()
-      // Pick up new builds (numbers) and the session once the review is ready.
-      timer = setInterval(() => void refresh(), 1500)
+      // Picks up a new build (its numbers), the session once the review is ready, and a retry
+      // after a failed request. Edits refresh after a pause instead (see onUpdate).
+      timer = setInterval(() => { if (!editTimer) void refresh() }, 1500)
     }
   }
 
   host.onUpdate = (update) => {
-    if (update.docChanged) dirty = true
+    if (update.docChanged) {
+      dirty = true
+      clearTimeout(editTimer)
+      editTimer = pane.hidden ? null : setTimeout(() => {
+        editTimer = null
+        void refresh()
+      }, 1000)
+    }
     if (update.selectionSet || update.docChanged) highlight()
   }
   toggle.addEventListener('click', () => show(pane.hidden))
@@ -316,6 +330,7 @@ export function startNavigation(view, host) {
   if (remembered()) show(true)
   window.addEventListener('pagehide', () => {
     clearInterval(timer)
+    clearTimeout(editTimer)
     settingsChange?.dispose()
   }, { once: true })
 }

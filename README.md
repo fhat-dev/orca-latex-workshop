@@ -90,7 +90,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Type in **Filter outline** to find a section, caption or label anywhere in the project. Click a row to jump to it; a row in another file opens that file in LaTeX Review at the line.
 - Press **F12**, or Cmd-click (Ctrl-click on Windows and Linux), on a `\ref`, `\cite`, `\input` or `\includegraphics` argument or on a macro name to go to its `\label`, bibliography entry, file or `\newcommand`. Orca opens `.bib` and image files without a line, so the editor shows the line to look for.
 - Fold arrows in the gutter fold sections, environments and `% region` … `% endregion` blocks. **Cmd-Alt-[** and **Cmd-Alt-]** (Ctrl-Shift-[ and Ctrl-Shift-] on Windows and Linux) fold and unfold at the cursor.
-- **Shift-Alt-→** grows the selection to the enclosing word, brace group, math, environment body, environment and section; **Shift-Alt-←** steps back.
+- **Ctrl-Shift-Cmd-→** (Shift-Alt-→ on Windows and Linux) grows the selection to the enclosing word, brace group, math, environment body, environment and section; **Ctrl-Shift-Cmd-←** (Shift-Alt-←) steps back.
 - The outline and go to definition read saved files, plus the unsaved text of the file you are editing.
 
 </details>

@@ -18,7 +18,14 @@ export function commentStart(line) {
   return line.length
 }
 
-/** Each line with its comment removed, and verbatim bodies blanked. */
+// \verb|…| and \url{…}-style arguments are literal text: blank them, keeping their length.
+function blankLiteral(code) {
+  return code
+    .replace(/(\\verb\*?)([^A-Za-z\s*])(.*?)\2/g, (whole, command, delimiter, body) => command + delimiter + ' '.repeat(body.length) + delimiter)
+    .replace(/(\\(?:url|path|nolinkurl|href)\s*\{)([^{}]*)\}/g, (whole, start, body) => start + ' '.repeat(body.length) + '}')
+}
+
+/** Each line with its comment removed, and verbatim bodies and literal arguments blanked. */
 function codeLines(lines) {
   let verbatim = null
   return lines.map((line) => {
@@ -28,7 +35,7 @@ function codeLines(lines) {
       verbatim = null
       return ' '.repeat(end) + line.slice(end, commentStart(line))
     }
-    const code = line.slice(0, commentStart(line))
+    const code = blankLiteral(line.slice(0, commentStart(line)))
     for (const match of code.matchAll(/\\begin\s*\{([^{}]+)\}/g)) {
       if (VERBATIM.has(match[1]) && !code.includes(`\\end{${match[1]}}`, match.index)) {
         verbatim = match[1]
@@ -50,7 +57,7 @@ export function foldRanges(text) {
   const ranges = new Map()
   const add = (start, end) => {
     while (end > start && !lines[end - 1].trim()) end--
-    if (end > start && !ranges.has(start)) ranges.set(start, end)
+    if (end > start && end > (ranges.get(start) ?? 0)) ranges.set(start, end)
   }
   const headings = []
   const environments = []
@@ -64,17 +71,15 @@ export function foldRanges(text) {
       while (headings.length && headings.at(-1).level >= level) add(headings.pop().line, number - 1)
       headings.push({ level, line: number })
     }
-    let begun = false
     for (const match of line.matchAll(BEGIN_END)) {
       const name = match[2].trim()
       if (match[1] === 'begin') {
-        environments.push({ name, line: number, first: !begun })
-        begun = true
+        environments.push({ name, line: number })
       } else {
         const at = environments.findLastIndex((item) => item.name === name)
         if (at < 0) continue
         const [open] = environments.splice(at)
-        if (open.first) add(open.line, number - 1)
+        add(open.line, number - 1)
         if (name === 'document') {
           documentEnd = number - 1
           while (headings.length) add(headings.pop().line, documentEnd)
@@ -101,6 +106,9 @@ export function structureRanges(text) {
   const groups = []
   const environments = []
   let math = null
+  // Where the last command name or argument ended: a '[' right after it opens an optional
+  // argument; any other '[' (such as in $[0,1)$) is plain text.
+  let argEnd = -1
   const headings = []
   const push = (from, to) => { if (to > from) ranges.push([from, to]) }
   for (let i = 0; i < code.length; i++) {
@@ -137,16 +145,25 @@ export function structureRanges(text) {
         headings.push({ level: SECTION_LEVELS[token.replace(/\*$/, '')], from: i })
       }
       if (/^[A-Za-z@]/.test(token)) push(i, i + 1 + token.replace(/\*$/, '').length)
+      if (/^[A-Za-z@\\]/.test(token)) argEnd = i + name[0].length
       i += name[0].length - 1
-    } else if (char === '{' || char === '[') {
+    } else if (char === '{') {
       groups.push({ char, from: i })
+    } else if (char === '[') {
+      let before = i - 1
+      while (before >= 0 && (code[before] === ' ' || code[before] === '\t')) before--
+      if (before + 1 === argEnd) groups.push({ char, from: i })
     } else if (char === '}' || char === ']') {
-      const open = char === '}' ? '{' : '['
-      const at = groups.findLastIndex((item) => item.char === open)
+      // A '}' closes its '{' and drops unclosed '[' inside it; a ']' closes only a '[' on top.
+      const at = char === '}' ? groups.findLastIndex((item) => item.char === '{') : groups.at(-1)?.char === '[' ? groups.length - 1 : -1
       if (at < 0) continue
       const [group] = groups.splice(at)
       push(group.from + 1, i)
       push(group.from, i + 1)
+      argEnd = i + 1
+    } else if (char === '\n' && /^[ \t]*(?:\n|$)/.test(code.slice(i + 1, i + 200))) {
+      // Math cannot cross a paragraph break: forget an unbalanced $ there.
+      math = null
     } else if (char === '$') {
       const display = code[i + 1] === '$'
       const width = display ? 2 : 1
