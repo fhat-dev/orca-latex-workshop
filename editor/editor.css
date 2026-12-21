@@ -259,6 +259,10 @@ button.issue-content code { text-decoration: underline; text-underline-offset: 2
   font: 12px/1.5 var(--orca-font-mono, ui-monospace, monospace);
   white-space: pre-wrap;
 }
+#output .log-error { color: var(--log-error); font-weight: 600; }
+#output .log-context { color: var(--log-error); }
+#output .log-warning { color: var(--log-warning); }
+#output .log-badbox, #output .log-info { color: var(--orca-muted-foreground, GrayText); }
 #editor { flex: 1; min-height: 0; }
 #editor .cm-editor { height: 100%; }
 #editor .cm-scroller { font-family: var(--orca-font-mono, ui-monospace, monospace); }

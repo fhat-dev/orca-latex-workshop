@@ -248,6 +248,7 @@ export class Session {
       this.buildNumber += 1
       if (this.pending?.automatic === false) this.status = 'building'
       this.armBuild()
+      this.onBuilt?.()
     }
   }
 

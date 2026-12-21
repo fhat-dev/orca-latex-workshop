@@ -7,6 +7,7 @@ import { discoverReviewRoot } from './discover.mjs'
 import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { git, isInside } from './files.mjs'
+import { notifyBuild } from './log/notify.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
 
@@ -70,6 +71,7 @@ export default async function activate(orca) {
       const directory = path.join(os.homedir(), '.local', 'share', 'orca-latex-workshop', key)
       const session = new Session({ workspace: row, root, directory, settings })
       session.onIdle = () => sessions.delete(key)
+      session.onBuilt = () => void notifyBuild(orca, session)
       const pending = session.open({ build: false }).then(() => ({ session })).catch((error) => {
         sessions.delete(key)
         session.close()
@@ -132,7 +134,7 @@ export default async function activate(orca) {
   })
 
   async function openSource(workspace, { file, line }) {
-    if (typeof file !== 'string' || path.isAbsolute(file) || !/\.tex$/i.test(file) ||
+    if (typeof file !== 'string' || path.isAbsolute(file) || !/\.(?:tex|bib)$/i.test(file) ||
         !Number.isSafeInteger(line) || line < 1) throw new Error('Invalid TeX source location.')
     const absolute = path.resolve(workspace.path, file)
     const target = isInside(workspace.path, absolute) && await realpath(absolute).catch(() => null)

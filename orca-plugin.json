@@ -221,6 +221,69 @@
         "default": "",
         "placeholder": "data/**, *.csv",
         "maxLength": 1000
+      },
+      {
+        "key": "logBadboxes",
+        "title": "Badboxes in the build log",
+        "description": "Which overfull and underfull box warnings the build log lists.",
+        "type": "string",
+        "enum": [
+          "both",
+          "overfull",
+          "underfull",
+          "none"
+        ],
+        "enumLabels": [
+          "Overfull and underfull",
+          "Overfull only",
+          "Underfull only",
+          "None"
+        ],
+        "default": "both"
+      },
+      {
+        "key": "logLatexExclude",
+        "title": "Hide LaTeX log messages matching",
+        "description": "A JavaScript regular expression. LaTeX warnings and badboxes whose message matches are not listed. Errors are always listed. Use | to combine patterns.",
+        "type": "string",
+        "default": "",
+        "placeholder": "Font shape|hyperref: Token not allowed",
+        "maxLength": 500
+      },
+      {
+        "key": "logBibtexExclude",
+        "title": "Hide BibTeX log messages matching",
+        "description": "A JavaScript regular expression. BibTeX warnings whose message matches are not listed. Errors are always listed.",
+        "type": "string",
+        "default": "",
+        "placeholder": "^empty (journal|pages)",
+        "maxLength": 500
+      },
+      {
+        "key": "logBiberExclude",
+        "title": "Hide Biber log messages matching",
+        "description": "A JavaScript regular expression. Biber warnings whose message matches are not listed. Errors are always listed.",
+        "type": "string",
+        "default": "",
+        "placeholder": "^Datamodel:",
+        "maxLength": 500
+      },
+      {
+        "key": "logNotify",
+        "title": "Notify about build problems",
+        "description": "Show a desktop notification when a preview build has errors, or errors and warnings. The same message is not repeated on the next build.",
+        "type": "string",
+        "enum": [
+          "off",
+          "errors",
+          "warnings"
+        ],
+        "enumLabels": [
+          "Off",
+          "Errors",
+          "Errors and warnings"
+        ],
+        "default": "off"
       }
     ],
     "customEditors": [

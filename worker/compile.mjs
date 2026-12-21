@@ -5,7 +5,8 @@ import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { killTree } from './build-control.mjs'
 import { latexmkRcArgs } from './latexmkrc.mjs'
-import { needsRerun, parseLog } from './logparse.mjs'
+import { bibIssues } from './log/biblog.mjs'
+import { needsRerun, parseLog, sortIssues } from './logparse.mjs'
 import { findRequirements } from './requirements.mjs'
 
 const STEP_TIMEOUT_MS = 180_000
@@ -69,6 +70,7 @@ async function exists(file) {
  * @param {boolean} options.shellEscape
  * @param {boolean} [options.trustProjectLatexmkrc] let latexmk run a latexmkrc in the document's folder
  * @param {ReturnType<import('./preamble.mjs').createPreambleCache>} [options.preambleCache]  precompiled preambles, when on
+ * @param {(issue: object) => boolean} [options.keepIssue]  which warnings and badboxes to list (errors are always kept)
  * @param {AbortSignal} [options.signal]
  */
 export async function compileDocument(options) {
@@ -260,7 +262,9 @@ async function compileOnce(options, format) {
   }
 
   const log = await readIfExists(logPath)
-  const issues = parseLog(log).map((issue) => {
+  const keep = options.keepIssue
+  const bibliography = await bibIssues({ outDir, base, dirs: [options.overlayDir, dir].filter(Boolean), keep })
+  const issues = sortIssues([...parseLog(log, { keep }), ...bibliography]).map((issue) => {
     if (!issue.file) return issue
     let absolute = path.resolve(dir, issue.file)
     // An unsaved buffer is read from the overlay folder: report it as the project file it stands for.
@@ -275,6 +279,8 @@ async function compileOnce(options, format) {
     if (step.missing) {
       continue // reported as a requirement below
     } else if (/^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool) && step.code !== 0) {
+    } else if ((step.tool === 'bibtex' || step.tool === 'biber') && step.code !== 0 &&
+        !bibliography.some((issue) => issue.severity === 'error')) {
       const detail = (step.output ?? '').split('\n').filter((line) => /error|ERROR|I couldn't|I found no/.test(line)).slice(0, 5).join(' ')
       issues.unshift({ severity: 'warning', file: null, line: null, message: `${step.tool} failed${detail ? `: ${detail}` : '.'}` })
     }

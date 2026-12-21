@@ -78,6 +78,9 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Main document filter | (none) | Globs for files that may be main documents; `!` excludes |
 | Extra TeX and bibliography folders | (none) | More folders for TeX, BibTeX and Biber to search |
 | Files that don't trigger a build | (none) | Globs for files whose changes don't start an automatic build |
+| Badboxes in the build log | Overfull and underfull | List both kinds of badbox, one kind, or none |
+| Notify about build problems | Off | Shows a desktop notification when a preview build has errors, or errors and warnings |
+| Hide LaTeX / BibTeX / Biber log messages matching | (none) | A regular expression per tool; matching warnings and badboxes are left out of the build log. Errors are always listed |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -115,6 +118,13 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - A backslash lists common commands, with tab stops for their arguments, and the macros the project defines with `\newcommand`, `\DeclareMathOperator` or `\def`. Commands from a package appear when the document loads it. Choosing `\ref`, `\cite`, `\begin` or `\includegraphics` opens the suggestions for its argument.
 - `\gls{`, `\Glspl{`, `\acrshort{`, `\ac{` and the other glossary commands list the entries defined with `\newglossaryentry` or `\newacronym`. `\usepackage{` and `\documentclass{` list common package and class names.
 - With **@ shortcuts** on, `@` followed by a character inserts a symbol: Greek letters (`@a` → `\alpha`, `@G` → `\Gamma`), `@/` → `\frac{}{}`, `@8` → `\infty`, `@<` → `\leq`, `@(` → `\left( \right)` and more; type `@` to see the list. **Custom @ shortcuts** adds or replaces entries with a JSON object such as `{"@R": "\\mathbb{R}", "@v": null}`; `${}` marks a tab stop and `null` removes a shortcut. The shortcuts follow the idea of LaTeX Workshop for VS Code's `@` suggestions.
+<summary><strong>Build log messages</strong></summary>
+
+- BibTeX and Biber problems appear in the build log as **BibTeX** or **Biber** errors and warnings, read from the bibliography log (`.blg`). Workshop finds the `.bib` file and, for entry warnings such as an empty field, the entry's line. Click one to open the `.bib` file in Orca's editor.
+- Bibliography diagnostics go to the diagnosis agent with the TeX ones.
+- **Raw TeX log (end)** colours errors and the source line TeX stopped at, warnings, and badboxes.
+- With **Notify about build problems** on, a preview build with errors (or warnings, if chosen) shows a desktop notification with the first message. A build with the same message as the previous one stays quiet, so saving repeatedly while you fix it does not pile up notifications. Proposal and inline-diff builds never notify.
+- To shorten a noisy log, choose which badboxes to list, or hide messages with a regular expression for each tool, such as `Font shape|hyperref: Token not allowed`. Package warnings are matched with their package name in front, as the log shows them. Errors are never hidden, and an invalid expression is ignored with a warning in the log.
 
 </details>
 
