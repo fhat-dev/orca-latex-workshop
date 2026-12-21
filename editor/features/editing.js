@@ -37,7 +37,11 @@ export function editingBindings(settings, { context = () => ({}), notify = () =>
   const bindings = []
   if (settings.editItemOnEnter) bindings.push({ key: 'Enter', run: commands.continueItem })
   if (settings.editShortcuts) {
-    bindings.push(...chord('Enter', commands.insertItem))
+    bindings.push(
+      ...chord('Enter', commands.insertItem),
+      ...chord('x', commands.closeEnvironment),
+      ...chord('j', commands.jumpToPair)
+    )
   }
   return bindings
 }

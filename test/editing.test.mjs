@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { EditorSelection, EditorState, indentUnit } from '../editor/vendor/codemirror.mjs'
 import * as commands from '../editor/features/editing-commands.js'
+import { lexLatex, mathModeAt, pairEnvironments, sectionHeadings } from '../editor/features/latex-structure.js'
 import { chord, editingBindings, editSettings, EDIT_DEFAULTS } from '../editor/features/editing.js'
 
 // Documents in these tests mark the cursor with `|` and a selection with `«…»` (anchor first).
@@ -85,4 +86,57 @@ test('editing settings default to today\'s Enter and add Cmd/Ctrl+L chords', () 
   assert.deepEqual(chord('Shift-w', () => true).map(({ key }) => key), ['Mod-l Shift-w', 'Mod-l Shift-Mod-w'])
   assert.deepEqual(chord('-', () => true).map(({ key }) => key), ['Mod-l -', 'Mod-l Mod--'])
   assert.deepEqual(chord('q', () => true).map(({ key }) => key), ['Mod-l q'])
+})
+
+test('the scanner skips comments, escapes, line-break spacing and verbatim', () => {
+  const text = [
+    '\\begin{document} % \\begin{commented}',
+    'A \\% sign, \\\\[2pt] a break, \\verb|\\begin{x}| and $a$.',
+    '\\begin{verbatim}',
+    '\\end{itemize} \\[',
+    '\\end{verbatim}',
+    '\\[ x \\]',
+    '\\end{document}'
+  ].join('\n')
+  const pairs = pairEnvironments(text)
+  assert.deepEqual(pairs.map(({ kind, name, close }) => [kind, name, Boolean(close)]), [
+    ['env', 'document', true], ['env', 'verbatim', true], ['display', null, true]
+  ])
+  assert.ok(!lexLatex(text).some((token) => token.name === 'commented' || token.name === 'x'))
+  assert.deepEqual(sectionHeadings('\\section*{A}\n% \\chapter{B}\n\\subsection{C}').map(({ name, star }) => [name, star]),
+    [['section', true], ['subsection', false]])
+})
+
+test('an unmatched \\end closes inner environments as unclosed', () => {
+  const pairs = pairEnvironments('\\begin{a}\\begin{b}\\end{a}\\end{c}')
+  assert.deepEqual(pairs.map(({ name, close }) => [name, close?.name ?? null]), [['a', 'a'], ['b', null]])
+})
+
+test('math mode follows dollars, brackets, math environments and \\text', () => {
+  const text = 'A $B$ C \\(D\\) \\begin{align} E \\text{F $G$} H \\end{align} I $$J$$'
+  const at = (marker) => mathModeAt(text, text.indexOf(marker) + 1)
+  assert.deepEqual([...'ABCDEFGHIJ'].map(at), [false, true, false, true, true, false, true, true, false, true])
+  assert.equal(mathModeAt('\\$ x', 3), false)
+})
+
+test('close environment inserts the innermost missing \\end', () => {
+  assert.equal(run(commands.closeEnvironment, '  \\begin{itemize}\n    \\item A\n  |'),
+    '  \\begin{itemize}\n    \\item A\n  \\end{itemize}|')
+  assert.equal(run(commands.closeEnvironment, '\\begin{figure}\n\\begin{center} x |\n\\end{figure}'),
+    '\\begin{figure}\n\\begin{center} x \\end{center}|\n\\end{figure}')
+  assert.equal(run(commands.closeEnvironment, '\\[ x = 1 |'), '\\[ x = 1 \\]|')
+  assert.equal(run(commands.closeEnvironment, '\\begin{a}\\end{a} |'), null)
+  assert.equal(run(commands.closeEnvironment, '% \\begin{a}\n|'), null)
+  assert.equal(run(commands.closeEnvironment, '\\begin{a}\n\\begin{b}\\begin{c}\\end{b}\n|'), '\\begin{a}\n\\begin{b}\\begin{c}\\end{b}\n\\end{a}|')
+})
+
+test('jump moves between matching \\begin and \\end', () => {
+  const doc = '\\begin{a}\n  \\begin{b}\n    x\n  \\end{b}\n\\end{a}'
+  const at = (needle, offset = 0) => doc.slice(0, doc.indexOf(needle) + offset) + '|' + doc.slice(doc.indexOf(needle) + offset)
+  assert.equal(run(commands.jumpToPair, at('\\begin{b}', 3)), at('\\end{b}'))
+  assert.equal(run(commands.jumpToPair, at('\\end{b}', 7)), at('\\begin{b}'))
+  assert.equal(run(commands.jumpToPair, at('x')), at('\\begin{b}'))
+  assert.equal(run(commands.jumpToPair, at('\\begin{a}')), at('\\end{a}'))
+  assert.equal(run(commands.jumpToPair, 'a \\[ x \\]|'), 'a |\\[ x \\]')
+  assert.equal(run(commands.jumpToPair, 'plain| text'), null)
 })

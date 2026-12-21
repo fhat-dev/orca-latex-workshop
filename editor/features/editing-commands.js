@@ -5,6 +5,7 @@
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
 import { EditorSelection } from '../vendor/codemirror.mjs'
+import { enclosingPairs, pairEnvironments } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
 
@@ -60,5 +61,84 @@ export function insertItem({ state, dispatch }) {
     const to = blank ? line.to : range.to
     return { changes: { from, to, insert }, range: EditorSelection.cursor(from + insert.length) }
   }), { scrollIntoView: true, userEvent: 'input' }))
+  return true
+}
+
+// ---------------------------------------------------------------------------------------------
+// Environments
+
+const closerOf = (pair) => pair.kind === 'display' ? '\\]' : `\\end{${pair.name}}`
+
+/** The innermost `\begin` (or `\[`) before `pos` that has no matching `\end`. */
+export function openEnvironmentAt(pairs, pos) {
+  const unclosed = pairs.filter(({ open, close }) => !close && open.to <= pos)
+  for (let index = unclosed.length - 1; index >= 0; index -= 1) {
+    const pair = unclosed[index]
+    // Skip one that an outer, finished environment already left behind.
+    const buried = pairs.some(({ open, close }) => close && open.from < pair.open.from &&
+      close.from > pair.open.from && close.to <= pos)
+    if (!buried) return pair
+  }
+  return null
+}
+
+/**
+ * Close the innermost open environment at each cursor with its `\end{…}` (or `\]`). When both
+ * the `\begin` and the cursor have only whitespace before them on their lines, the `\end` gets
+ * the `\begin` line's indentation, as in LaTeX Workshop.
+ */
+export function closeEnvironment({ state, dispatch }) {
+  if (state.readOnly) return false
+  const pairs = pairEnvironments(state.doc.toString())
+  let closed = false
+  const spec = state.changeByRange((range) => {
+    const pair = openEnvironmentAt(pairs, range.from)
+    if (!pair) return { range }
+    closed = true
+    const beginLine = state.doc.lineAt(pair.open.from)
+    const beginIndent = state.sliceDoc(beginLine.from, pair.open.from)
+    const line = state.doc.lineAt(range.from)
+    const before = state.sliceDoc(line.from, range.from)
+    const aligned = !beginIndent.trim() && !before.trim()
+    const from = aligned ? line.from : range.from
+    const insert = textOf(state, (aligned ? beginIndent : '') + closerOf(pair))
+    return { changes: { from, to: range.to, insert }, range: EditorSelection.cursor(from + insert.length) }
+  })
+  if (!closed) return false
+  dispatch(state.update(spec, { scrollIntoView: true, userEvent: 'input' }))
+  return true
+}
+
+/**
+ * From a `\begin{…}`, `\end{…}`, `\[` or `\]` under the cursor, move to its partner; elsewhere,
+ * move to the `\begin` of the enclosing environment.
+ */
+export function jumpToPair({ state, dispatch }) {
+  const pairs = pairEnvironments(state.doc.toString())
+  let moved = false
+  const ranges = state.selection.ranges.map((range) => {
+    const pos = range.head
+    const hits = []
+    for (const pair of pairs) {
+      if (!pair.close) continue
+      for (const token of [pair.open, pair.close]) {
+        // A token containing the cursor wins over one that only ends at it.
+        if (token.from <= pos && pos < token.to) hits.unshift({ pair, token })
+        else if (token.to === pos) hits.push({ pair, token })
+      }
+    }
+    let target = null
+    if (hits.length) {
+      const { pair, token } = hits[0]
+      target = token === pair.open ? pair.close.from : pair.open.from
+    } else {
+      target = enclosingPairs(pairs, pos).at(-1)?.open.from ?? null
+    }
+    if (target === null) return range
+    moved = true
+    return EditorSelection.cursor(target)
+  })
+  if (!moved) return false
+  dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex), scrollIntoView: true, userEvent: 'select' }))
   return true
 }
