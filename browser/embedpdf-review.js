@@ -1,4 +1,5 @@
 import { followForwardSync, installInverseSync } from './pdf-synctex.js'
+import { applyPdfView } from './pdf-view.js'
 
 const $ = (id) => document.getElementById(id)
 const viewerId = crypto.randomUUID()
@@ -505,6 +506,7 @@ async function refresh() {
     $('document').title = state.root
   }
   updateStatus()
+  applyPdfView($('embedpdf'), state.pdfView)
   if (state.latest && !pinned && !marking && !draft && !current?.scope.get('selection').hasSelection()) {
     await show(state.latest)
   }

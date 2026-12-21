@@ -67,6 +67,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Jump from PDF to source | Cmd-click or Ctrl-click | Opens the source line under a click in the browser PDF; can be Double-click or Off |
 | Show the cursor in the PDF after each build | Off | Scrolls the browser PDF to the editor's cursor after every successful build |
 | Mark the SyncTeX location in the PDF | On | Briefly highlights the lines **Show in PDF** found |
+| PDF colors | Original | **Invert in dark mode** follows the browser's appearance; **Always invert** ignores it |
+| PDF color filter | (none) | Tunes the inversion, for example `invert=90 brightness=110 sepia=10`; also `grayscale` and `hue` (degrees) |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -91,6 +93,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Cmd-click (Ctrl-click on Windows and Linux) on the browser PDF to open the source line under the pointer. Orca opens the file in the LaTeX Review editor with the cursor on that line. **Jump from PDF to source** can switch this to a double-click or turn it off.
 - Navigation uses the SyncTeX data of the latest PDF, or of the PDF you are looking at for a click. If the file changed since that build, Workshop finds the same line by its text, or says the line is approximate.
 - Only `.tex` files in the worktree open. Text from a class, a package or a file outside the worktree shows a message instead.
+- For reading in the dark, set **PDF colors** to **Invert in dark mode** or **Always invert**. Comment highlights keep their colors. Changes apply to an open browser review within a second.
 
 </details>
 

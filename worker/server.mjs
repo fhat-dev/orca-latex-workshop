@@ -16,7 +16,8 @@ const assets = new Map([
   ['compare-pdfs', ['compare-pdfs.html', 'text/html; charset=utf-8']],
   ['compare-pdfs.js', ['compare-pdfs.js', 'text/javascript; charset=utf-8']],
   ['compare-pdfs.css', ['compare-pdfs.css', 'text/css; charset=utf-8']],
-  ['pdf-synctex.js', ['pdf-synctex.js', 'text/javascript; charset=utf-8']]
+  ['pdf-synctex.js', ['pdf-synctex.js', 'text/javascript; charset=utf-8']],
+  ['pdf-view.js', ['pdf-view.js', 'text/javascript; charset=utf-8']]
 ])
 const sdkTypes = { js: 'text/javascript; charset=utf-8', wasm: 'application/wasm', json: 'application/json' }
 

@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { forwardSync, inverseSync, mapSnapshotLine, pdfState, registerPdfSynctex } from '../worker/pdf-synctex.mjs'
+import { forwardSync, inverseSync, mapSnapshotLine, pdfFilterCss, pdfState, registerPdfSynctex } from '../worker/pdf-synctex.mjs'
+import { pdfViewCss } from '../browser/pdf-view.js'
 import { clampToPage, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
 import { createSynctex } from '../worker/synctex.mjs'
@@ -200,4 +201,25 @@ test('the browser indicator covers every box and stays on the page', () => {
   const page = { width: 794, height: 1123, contentScale: 4 / 3, rotation: 0 }
   assert.deepEqual(clampToPage({ x: 125, y: 10, width: 600, height: 12 }, page), { x: 125, y: 10, width: 595.5 - 125, height: 12 })
   assert.deepEqual(clampToPage(rect, null), rect)
+})
+
+test('PDF colour filters parse into safe CSS and apply only when asked', () => {
+  assert.equal(pdfFilterCss(''), 'invert(100%)')
+  assert.equal(pdfFilterCss(undefined), 'invert(100%)')
+  assert.equal(pdfFilterCss('invert=90 brightness=110 sepia=20'), 'invert(90%) brightness(110%) sepia(20%)')
+  assert.equal(pdfFilterCss('Hue-Rotate: 180, greyscale=100'), 'invert(100%) grayscale(100%) hue-rotate(180deg)')
+  assert.equal(pdfFilterCss('invert=500 brightness=-5 hue=720'), 'invert(100%) brightness(0%) hue-rotate(360deg)')
+  // Anything that is not a known name and a number never reaches the stylesheet.
+  assert.equal(pdfFilterCss('invert=0; } body { display: none'), 'invert(0%)')
+  assert.equal(pdfFilterCss('url(x) blur=4'), 'invert(100%)')
+
+  assert.deepEqual(pdfState({ settings: {} }).pdfView, { invertMode: 'never', filter: 'invert(100%)' })
+  assert.equal(pdfState({ settings: { pdfInvertMode: 'auto' } }).pdfView.invertMode, 'auto')
+  assert.equal(pdfState({ settings: { pdfInvertMode: 'sometimes' } }).pdfView.invertMode, 'never')
+
+  assert.equal(pdfViewCss({ invertMode: 'never', filter: 'invert(100%)' }), '')
+  assert.equal(pdfViewCss(undefined), '')
+  assert.equal(pdfViewCss({ invertMode: 'always', filter: 'invert(100%)' }),
+    'img[draggable="false"][src^="blob:"] { filter: invert(100%); }')
+  assert.match(pdfViewCss({ invertMode: 'auto', filter: 'invert(100%)' }), /^@media \(prefers-color-scheme: dark\) \{ img/)
 })

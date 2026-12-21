@@ -86,6 +86,32 @@ export async function forwardSync(session, { file, line, auto = false } = {}) {
 
 const choice = (value, allowed, fallback) => allowed.includes(value) ? value : fallback
 
+// pdfFilter names, with LaTeX Workshop's defaults and limits: [CSS function, default, max, unit].
+const FILTERS = {
+  invert: ['invert', 100, 100, '%'],
+  brightness: ['brightness', 100, 200, '%'],
+  grayscale: ['grayscale', 0, 100, '%'],
+  hue: ['hue-rotate', 0, 360, 'deg'],
+  sepia: ['sepia', 0, 100, '%']
+}
+const FILTER_ALIASES = { 'hue-rotate': 'hue', huerotate: 'hue', greyscale: 'grayscale', gray: 'grayscale' }
+
+/**
+ * Parses `pdfFilter` ("invert=90 brightness=110 sepia=20") into a CSS filter. Unknown names and
+ * values are ignored; missing ones keep LaTeX Workshop's defaults (a full inversion).
+ */
+export function pdfFilterCss(text = '') {
+  const values = Object.fromEntries(Object.entries(FILTERS).map(([name, [, fallback]]) => [name, fallback]))
+  for (const [, rawName, rawValue] of String(text).toLowerCase().matchAll(/([a-z-]+)\s*[=:]\s*(-?\d+(?:\.\d+)?)/g)) {
+    const name = FILTER_ALIASES[rawName] ?? rawName
+    if (!FILTERS[name]) continue
+    values[name] = Math.min(Math.max(Number(rawValue), 0), FILTERS[name][2])
+  }
+  return Object.entries(FILTERS)
+    .filter(([name, [, fallback]]) => name === 'invert' || values[name] !== fallback)
+    .map(([name, [css, , , unit]]) => `${css}(${values[name]}${unit})`).join(' ')
+}
+
 /** What the browser review needs from the settings and the last forward search. */
 export function pdfState(session) {
   const settings = session.settings ?? {}
@@ -94,6 +120,10 @@ export function pdfState(session) {
       inverseTrigger: choice(settings.synctexInverseTrigger, ['modClick', 'doubleClick', 'off'], 'modClick'),
       indicator: settings.synctexIndicator !== false,
       target: session.synctexTarget ?? null
+    },
+    pdfView: {
+      invertMode: choice(settings.pdfInvertMode, ['never', 'auto', 'always'], 'never'),
+      filter: pdfFilterCss(settings.pdfFilter)
     }
   }
 }

@@ -108,6 +108,24 @@
         "description": "Briefly highlight the lines Show in PDF found. When off, the PDF only scrolls.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "pdfInvertMode",
+        "title": "PDF colors",
+        "description": "Invert the browser PDF's pages for reading in the dark. Comment highlights keep their colors.",
+        "type": "string",
+        "enum": ["never", "auto", "always"],
+        "enumLabels": ["Original", "Invert in dark mode", "Always invert"],
+        "default": "never"
+      },
+      {
+        "key": "pdfFilter",
+        "title": "PDF color filter",
+        "description": "Used when PDF colors inverts the pages. Space-separated percentages: invert (default 100), brightness (100, up to 200), grayscale (0), sepia (0), and hue in degrees (0).",
+        "type": "string",
+        "default": "",
+        "placeholder": "invert=90 brightness=110 sepia=10",
+        "maxLength": 200
       }
     ],
     "customEditors": [
