@@ -7,7 +7,8 @@
 // With `auxFile` (the last build's main .aux), `number` is filled on labels, sections and floats.
 //
 // Extra fields beyond the shared interface: `sections[].starred`, `includes` ([{ file, line,
-// target }], where each file is included, for document order across files), and the
+// target }], where each file is included, for document order across files), `missing`
+// ([{ path, file, line }], \input targets not found; Section 5's index has it too), and the
 // `overrides` option ({ [relativePath]: text }) for an editor's unsaved buffer.
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -145,7 +146,7 @@ function parseBib(text, file, entries) {
  *   root: absolute worktree path; rootFile: main .tex path relative to root; auxFile: absolute.
  */
 export async function indexProject({ root, rootFile, signal, auxFile, overrides = {} }) {
-  const index = { files: [], labels: [], bib: [], macros: [], packages: [], sections: [], floats: [], graphics: [], glossary: [], includes: [] }
+  const index = { files: [], labels: [], bib: [], macros: [], packages: [], sections: [], floats: [], graphics: [], glossary: [], includes: [], missing: [] }
   const seen = new Set()
   const bibSeen = new Set()
   const rootDir = path.dirname(path.resolve(root, rootFile))
@@ -234,7 +235,10 @@ export async function indexProject({ root, rootFile, signal, auxFile, overrides 
         if (!value) continue
         const base = name === 'subfile' ? fileDir : (importDir ?? rootDir)
         const target = await resolveInput(root, base, value, ['.tex'])
-        if (!target) continue
+        if (!target) {
+          index.missing.push({ path: value.trim(), file: relative, line: line() })
+          continue
+        }
         if (!seen.has(target)) index.includes.push({ file: relative, line: line(), target })
         await visit(target, importDir)
       } else if (/^(?:sub)?(?:import|includefrom|inputfrom)$/.test(name)) {
@@ -243,7 +247,10 @@ export async function indexProject({ root, rootFile, signal, auxFile, overrides 
         if (dir === null || !file) continue
         const base = name.startsWith('sub') ? path.resolve(fileDir, dir) : path.resolve(rootDir, dir)
         const target = await resolveInput(root, base, file, ['.tex'])
-        if (!target) continue
+        if (!target) {
+          index.missing.push({ path: file.trim(), file: relative, line: line() })
+          continue
+        }
         if (!seen.has(target)) index.includes.push({ file: relative, line: line(), target })
         await visit(target, base)
       } else if (name === 'bibliography' || name === 'addbibresource' || name === 'addglobalbib' || name === 'addsectionbib') {

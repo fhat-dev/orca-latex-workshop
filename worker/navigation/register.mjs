@@ -17,11 +17,17 @@ const cache = new WeakMap()
 
 async function stamp(file) {
   const info = await stat(file).catch(() => null)
-  return info ? `${info.mtimeMs}:${info.size}` : null
+  return info ? { key: `${info.mtimeMs}:${info.size}`, time: info.mtimeMs } : { key: null, time: 0 }
 }
 
 async function stamps(root, index) {
-  return Promise.all(index.files.map(({ path: file }) => stamp(path.join(root, file))))
+  const list = index.files.map(({ path: file }) => path.join(root, file))
+  return { list, values: await Promise.all(list.map(stamp)) }
+}
+
+async function unchanged(previous) {
+  const values = await Promise.all(previous.stamps.list.map(stamp))
+  return values.every((value, i) => value.key === previous.stamps.values[i].key)
 }
 
 /**
@@ -41,12 +47,20 @@ export async function indexSession(session, { file, text } = {}) {
   const previous = cache.get(session)
   if (previous && previous.build === session.latest?.id && previous.rootFile === session.root &&
       previous.override?.[0] === override?.[0] && previous.override?.[1] === override?.[1] &&
-      (await stamps(root, previous.index)).every((value, i) => value === previous.stamps[i])) {
+      await unchanged(previous)) {
     return previous.index
   }
   const build = session.latest?.id
+  const started = Date.now()
   const index = await indexProject({ root, rootFile: session.root, signal: session.signal, auxFile, overrides })
-  cache.set(session, { build, rootFile: session.root, override, index, stamps: await stamps(root, index) })
+  const current = await stamps(root, index)
+  // Don't cache while an \input target is missing (creating it changes no indexed file), or
+  // when a file was written while indexing and may not match what was read.
+  if (!index.missing?.length && current.values.every(({ time }) => time < started - 1000)) {
+    cache.set(session, { build, rootFile: session.root, override, index, stamps: current })
+  } else {
+    cache.delete(session)
+  }
   return index
 }
 
