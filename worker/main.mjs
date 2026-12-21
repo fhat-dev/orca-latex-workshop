@@ -5,6 +5,7 @@ import path from 'node:path'
 import { discoverReviewRoot } from './discover.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { git, isInside } from './files.mjs'
+import { registerHover } from './hover/index.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
 
@@ -143,6 +144,8 @@ export default async function activate(orca) {
       throw error
     }
   }
+
+  registerHover(orca, (key) => Promise.resolve(sessions.get(key)).then((entry) => entry?.session, () => null))
 
   orca.panels.handle('review.openSource', async ({ key, file, line }) => {
     const entry = await sessions.get(key)

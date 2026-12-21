@@ -82,6 +82,17 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 </details>
 
 <details>
+<summary><strong>Hover previews</strong></summary>
+
+- In the LaTeX Review editor, rest the pointer on a reference such as `\ref`, `\eqref` or `\cref` to see the label's number from the last successful build, its file and line, and the source around it. For a label inside an equation, the whole environment is shown. Click the file and line to go there.
+- Rest on a `\cite` key (natbib and biblatex commands included) to see its entry: authors, title, venue and year. Entries come from the files named in `\bibliography` or `\addbibresource`, next to the main document.
+- Rest on `\includegraphics` to see a PNG, JPEG, GIF, WebP or SVG image. `\graphicspath` and names without an extension work as in TeX. PDF and EPS figures show their file, size and page size, but no image.
+- Labels and `\graphicspath` typed in the open file count before you save. Other files, including `.bib` files, are read from disk.
+- Turn each preview off under **Preview references on hover**, **Preview citations on hover** and **Preview images on hover** in the plugin settings.
+
+</details>
+
+<details>
 <summary><strong>Commenting on the PDF</strong></summary>
 
 - Keep the LaTeX Review editor open while you review the PDF.
