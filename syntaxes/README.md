@@ -15,4 +15,13 @@ The language configurations are converted to the subset Orca reads: comment mark
 
 Left out: the embedded C++ grammar (`source.cpp.embedded.latex`, 523 KB) and the combined Markdown grammar (`text.tex.markdown_latex_combined`), and the Sweave/Weave grammars. Orca leaves a scope it doesn't know uncoloured, so `minted` and `lstlisting` bodies stay plain.
 
+## LaTeX grammar
+
+As vscode-latex-basics notes, `LaTeX.tmLanguage.json` is based on https://github.com/textmate/latex.tmbundle/blob/master/Syntaxes/LaTeX.plist but has been largely modified. The original file falls under the following license:
+
+    Permission to copy, use, modify, sell and distribute this
+    software is granted. This software is provided "as is" without
+    express or implied warranty, and with no claim as to its
+    suitability for any purpose.
+
 To update, copy the same files from a newer commit and change the commit above.
