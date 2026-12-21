@@ -54,17 +54,19 @@ export function placeholders({ root, projectRoot, outDir, tmpDir }) {
   const dir = path.dirname(root)
   const docfile = path.basename(root, path.extname(root))
   const doc = path.join(dir, docfile)
+  // A relative value such as -shell-escape (from -shell-escape.tex) must not read as an option.
+  const relative = (value) => value.startsWith('-') ? './' + value : value
   return {
     '%DOC%': slash(doc),
     '%DOC_EXT%': slash(root),
-    '%DOCFILE%': docfile,
-    '%DOCFILE_EXT%': path.basename(root),
+    '%DOCFILE%': relative(docfile),
+    '%DOCFILE_EXT%': relative(path.basename(root)),
     '%DIR%': slash(dir),
     '%OUTDIR%': slash(outDir),
     '%TMPDIR%': slash(tmpDir),
     '%WORKSPACE_FOLDER%': slash(projectRoot),
-    '%RELATIVE_DIR%': slash(path.relative(projectRoot, dir)) || '.',
-    '%RELATIVE_DOC%': slash(path.relative(projectRoot, doc))
+    '%RELATIVE_DIR%': relative(slash(path.relative(projectRoot, dir)) || '.'),
+    '%RELATIVE_DOC%': relative(slash(path.relative(projectRoot, doc)))
   }
 }
 

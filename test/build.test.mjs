@@ -66,12 +66,14 @@ for (const useLatexmk of [false, true]) {
     const bin = await fakeBin(directory, { pdflatex: slow, latexmk: slow })
     const build = await session(t, directory, { engine: 'pdflatex', useLatexmk, texBinDir: bin, autoCompile: false })
 
-    assert.deepEqual(build.stopBuild(), { stopped: false })
+    assert.deepEqual(build.stopBuild(), { stopped: false, cancelled: false })
     build.schedule(0)
     const pid = Number(await waitFor(() => readFile(pidFile, 'utf8').catch(() => '')))
     assert.ok(alive(pid))
     const started = Date.now()
-    assert.deepEqual(build.stopBuild(), { stopped: true })
+    assert.deepEqual(build.stopBuild(), { stopped: true, cancelled: false })
+    // A second stop while the first takes effect stops nothing new.
+    assert.deepEqual(build.stopBuild(), { stopped: false, cancelled: false })
     await waitFor(() => !build.building)
     assert.ok(Date.now() - started < 5000)
     const state = build.buildState()
@@ -88,7 +90,7 @@ test('stop build drops a scheduled build', async (t) => {
   const build = await session(t, directory, { autoCompile: false })
   build.schedule(60_000)
   assert.equal(build.status, 'building')
-  assert.deepEqual(build.stopBuild(), { stopped: true })
+  assert.deepEqual(build.stopBuild(), { stopped: false, cancelled: true })
   assert.equal(build.pending, null)
   assert.equal(build.status, 'idle')
 })
@@ -246,7 +248,7 @@ test('magic comments: only the leading block, safe options, jobname and bibliogr
   const magic = parseMagic([
     '% !TEX options = -halt-on-error -shell-escape -jobname thesis --output-directory /tmp stray -output-driver="sh -c x" --lua=a.lua',
     '% !BIB program = Bibtex8',
-    '% !BIB options = -c utf8.csf --output-file=/x --tool',
+    '% !BIB options = -c utf8.csf --output-file=/x --tool stray',
     '\\documentclass{article}',
     '% !TEX options = -etex'
   ].join('\n'))
@@ -254,7 +256,7 @@ test('magic comments: only the leading block, safe options, jobname and bibliogr
   assert.equal(magic.jobname, 'thesis')
   assert.equal(magic.bibProgram, 'bibtex8')
   assert.deepEqual(magic.bibOptions, ['-c', 'utf8.csf'])
-  assert.equal(magic.warnings.length, 7)
+  assert.equal(magic.warnings.length, 8)
   assert.match(magic.warnings[0], /-shell-escape .*keeps shell escape off/)
   assert.ok(magic.warnings.some((warning) => /-output-driver=sh -c x .*does not pass it/.test(warning)))
   assert.deepEqual(parseMagic('\\documentclass{article}\n% !TEX options = -etex\n').texOptions, [])
@@ -382,4 +384,92 @@ test('changes to ignored files do not start an automatic build', { skip: process
   assert.equal(build.pending, null)
   await writeFile(path.join(build.workspace.path, 'main.tex'), '\\documentclass{article}\n')
   await waitFor(() => build.buildNumber > settled)
+})
+
+test('BIB options pass only exact, known names for the named program', async () => {
+  const { parseMagic } = await import('../worker/magic.mjs')
+  const biber = parseMagic('% !BIB program = biber\n% !BIB options = --quiet -l de --sortlocale=en_US -m 3 ' +
+    '--output_file=/Users/x/.zshrc -O /tmp/a --output-dir=/tmp --logfile=/tmp/l --outfile=/x -o /x --output-file /x ' +
+    '--configfile=/x -g /x --tool --quiet=1 --sortl=de stray -l\n')
+  assert.deepEqual(biber.bibOptions, ['--quiet', '-l', 'de', '--sortlocale=en_US', '-m', '3'])
+  for (const spelling of ['--output_file=/Users/x/.zshrc', '-O', '/tmp/a', '--output-dir=/tmp', '--logfile=/tmp/l', '-o', '--configfile=/x', '-g', '--tool', '--quiet=1', '--sortl=de', 'stray']) {
+    assert.ok(biber.warnings.some((warning) => warning.includes(`Ignored ${spelling} `)), spelling)
+  }
+  assert.ok(!biber.bibOptions.some((arg) => arg.includes('/')))
+  // bibtex8 short options are not biber's, and options without a program are not passed.
+  assert.deepEqual(parseMagic('% !BIB program = bibtex8\n% !BIB options = -W -c x.csf -M 2 -O /x\n').bibOptions, ['-W', '-c', 'x.csf', '-M', '2'])
+  assert.deepEqual(parseMagic('% !BIB program = biber\n% !BIB options = -W -c x.csf\n').bibOptions, [])
+  const unnamed = parseMagic('% !BIB options = --quiet\n')
+  assert.deepEqual(unnamed.bibOptions, [])
+  assert.match(unnamed.warnings[0], /add a % !BIB program/)
+})
+
+test('a long unclosed \\documentclass[ does not stall subfile detection', async () => {
+  const { subfileMain } = await import('../worker/subfiles.mjs')
+  const started = Date.now()
+  for (const text of ['\\documentclass[' + ' '.repeat(200_000), ' '.repeat(100_000) + '\\documentclass' + ' '.repeat(100_000) + '[',
+    '\\documentclass[' + 'a '.repeat(100_000) + ']{article}']) {
+    assert.equal(subfileMain(text), null)
+  }
+  assert.ok(Date.now() - started < 500, `took ${Date.now() - started} ms`)
+  assert.equal(subfileMain('\\documentclass[ ../main.tex ]{ subfiles }'), '../main.tex')
+})
+
+test('placeholders and the engine never read a root named like an option as an option', async (t) => {
+  const { placeholders, expandPlaceholders } = await import('../worker/external-build.mjs')
+  const values = placeholders({ root: '/s/src/-shell-escape.tex', projectRoot: '/s/src', outDir: '/s/out', tmpDir: '/s/tmp' })
+  assert.equal(expandPlaceholders('%DOCFILE%|%DOCFILE_EXT%|%RELATIVE_DOC%|%RELATIVE_DIR%', values),
+    './-shell-escape|./-shell-escape.tex|./-shell-escape|.')
+  const nested = placeholders({ root: '/s/src/-x/main.tex', projectRoot: '/s/src', outDir: '/s/out', tmpDir: '/s/tmp' })
+  assert.equal(expandPlaceholders('%RELATIVE_DIR% %RELATIVE_DOC%', nested), './-x ./-x/main')
+
+  if (process.platform === 'win32') return
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-dash-')
+  const calls = path.join(directory, 'calls')
+  const bin = await fakeBin(directory, { pdflatex: `echo "$@" >> '${calls}'\nexit 1`, latexmk: `echo "$@" >> '${calls}'\nexit 1` })
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, '-shell-escape.tex'), '\\documentclass{article}\n')
+  for (const useLatexmk of [false, true]) {
+    await buildSnapshot(path.join(directory, 'builds'), source, '-shell-escape.tex', undefined, { engine: 'pdflatex', useLatexmk, texBinDir: bin })
+  }
+  const lines = (await readFile(calls, 'utf8')).trim().split('\n')
+  assert.equal(lines.length, 2)
+  for (const line of lines) {
+    assert.match(line, / \.\/-shell-escape\.tex$/)
+    assert.doesNotMatch(line, /(^| )-shell-escape/)
+  }
+})
+
+test('build commands act only on the focused worktree', async (t) => {
+  const { registerBuildFeatures } = await import('../worker/build-control.mjs')
+  const directory = await tempDir(t, 'orca-build-commands-')
+  const build = await session(t, directory, { autoCompile: false })
+  const worktree = build.workspace.path
+  const { git } = await import('../worker/files.mjs')
+  await git(worktree, 'init', '-q')
+  await writeFile(path.join(worktree, 'main.aux'), '')
+  let context = null
+  const commands = {}
+  registerBuildFeatures({
+    host: { call: async () => context },
+    panels: { handle() {} },
+    commands: { register: (id, handler) => { commands[id] = handler } }
+  }, { sessions: () => new Map([['k', Promise.resolve({ session: build })]]) })
+
+  build.schedule(60_000)
+  for (const value of [null, { branch: 'x' }]) {
+    context = value
+    assert.equal(await commands['build.clean'](), 'Focus a worktree in Orca first.')
+    assert.equal(await commands['build.stop'](), 'Focus a worktree in Orca first.')
+  }
+  assert.ok(build.pending)
+  assert.equal(await readFile(path.join(worktree, 'main.aux'), 'utf8'), '')
+  context = { workspaceId: 'other' }
+  assert.equal(await commands['build.clean'](), 'Open a .tex file in the LaTeX Review editor first.')
+  assert.equal(await commands['build.stop'](), 'No LaTeX build is running.')
+  context = { workspaceId: 'w' }
+  assert.equal(await commands['build.stop'](), 'Cancelled a scheduled LaTeX build.')
+  assert.equal(await commands['build.clean'](), 'Removed 1 auxiliary file.')
 })

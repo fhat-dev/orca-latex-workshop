@@ -4,11 +4,12 @@ import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from './files.mjs'
 
-const SUBFILE = /^[^%\n]*\\documentclass\s*\[\s*([^\]]+?)\s*\]\s*\{\s*subfiles\s*\}/m
+// No two neighbouring parts can take the same characters, so a long unclosed [ fails fast.
+const SUBFILE = /^[^%\n\\]*\\documentclass[ \t]*\[([^\]\n]{1,500})\][ \t]*\{[ \t]*subfiles[ \t]*\}/m
 
 /** The main file named by a subfile's \documentclass, as written, or null. */
 export function subfileMain(text) {
-  return SUBFILE.exec(text)?.[1] ?? null
+  return SUBFILE.exec(text)?.[1].trim() || null
 }
 
 /** The subfile's main document, relative to the worktree, when it exists inside it. */

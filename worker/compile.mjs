@@ -164,6 +164,8 @@ async function compileOnce(options, format) {
   const started = Date.now()
   const dir = path.dirname(options.root)
   const file = path.basename(options.root)
+  // A file named like an option (-shell-escape.tex) is passed as a path, never as an option.
+  const fileArg = file.startsWith('-') ? './' + file : file
   // A -jobname from a % !TEX options comment renames every output.
   const base = options.jobname ?? file.replace(/\.[^.]+$/, '')
   const outDir = options.outDir
@@ -198,7 +200,7 @@ async function compileOnce(options, format) {
     // latexmk runs this command line for pdfLaTeX, with its own options (%O) and the file (%S).
     if (format) args.push(`-pdflatex="${engineCommand}" -fmt=${format.name} %O %S`)
     if (outDir !== dir) args.push(`-outdir=${outDir}`)
-    args.push(file)
+    args.push(fileArg)
     const result = await run(options.tools.latexmk, args, { cwd: dir, env, signal: options.signal })
     steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut })
     if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
@@ -208,7 +210,7 @@ async function compileOnce(options, format) {
     let bibDone = false
     for (;;) {
       if (options.signal?.aborted) break
-      const result = await run(engineCommand, [...common, ...engineOptions, ...(format ? [`-fmt=${format.name}`] : []), file], { cwd: dir, env, signal: options.signal })
+      const result = await run(engineCommand, [...common, ...engineOptions, ...(format ? [`-fmt=${format.name}`] : []), fileArg], { cwd: dir, env, signal: options.signal })
       runs += 1
       steps.push({ tool: options.engine, code: result.code, timedOut: result.timedOut })
       if (result.timedOut) {

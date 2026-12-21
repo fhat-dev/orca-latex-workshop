@@ -184,17 +184,21 @@ export class Session {
     }
   }
 
-  /** Stops the running build and drops a scheduled one. The last PDF stays. */
+  /**
+   * Stops the running build and drops a scheduled one. The last PDF stays. `stopped` says a
+   * running build was stopped, `cancelled` that only a scheduled one was dropped.
+   */
   stopBuild() {
     const scheduled = Boolean(this.pending)
     this.pending = null
     clearTimeout(this.timer)
-    if (this.building) {
-      this.buildController?.abort()
-      return { stopped: true }
+    const controller = this.building ? this.buildController : null
+    if (controller && !controller.signal.aborted) {
+      controller.abort()
+      return { stopped: true, cancelled: scheduled }
     }
-    if (scheduled && this.status === 'building') this.status = this.completedStatus ?? 'idle'
-    return { stopped: scheduled }
+    if (scheduled && !this.building && this.status === 'building') this.status = this.completedStatus ?? 'idle'
+    return { stopped: false, cancelled: scheduled }
   }
 
   async build() {

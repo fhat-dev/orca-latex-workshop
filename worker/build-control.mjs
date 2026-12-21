@@ -29,17 +29,19 @@ export function registerBuildFeatures(orca, { sessions }) {
     return entry.session
   }
 
-  /** The open sessions of the focused workspace. */
+  /** The open sessions of the focused workspace, or null when no workspace is focused. */
   async function focusedSessions() {
     const context = await orca.host.call('workspace.readContext')
+    if (!context?.workspaceId) return null
     const found = []
     for (const result of await Promise.allSettled(sessions().values())) {
       if (result.status !== 'fulfilled') continue
       const { session } = result.value
-      if (!context?.workspaceId || session.workspace.id === context.workspaceId) found.push(session)
+      if (session.workspace.id === context.workspaceId) found.push(session)
     }
     return found
   }
+  const NO_WORKSPACE = 'Focus a worktree in Orca first.'
 
   async function clean(session) {
     session.touch()
@@ -53,6 +55,7 @@ export function registerBuildFeatures(orca, { sessions }) {
 
   orca.commands.register('build.clean', async () => {
     const open = await focusedSessions()
+    if (!open) return NO_WORKSPACE
     if (!open.length) return 'Open a .tex file in the LaTeX Review editor first.'
     const done = new Set()
     const removed = []
@@ -71,7 +74,11 @@ export function registerBuildFeatures(orca, { sessions }) {
   orca.panels.handle('build.stop', async ({ key } = {}) => (await sessionFor(key)).stopBuild())
 
   orca.commands.register('build.stop', async () => {
-    const stopped = (await focusedSessions()).filter((session) => session.stopBuild().stopped)
-    return stopped.length ? `Stopped ${stopped.length === 1 ? 'the LaTeX build' : `${stopped.length} LaTeX builds`}.` : 'No LaTeX build is running.'
+    const open = await focusedSessions()
+    if (!open) return NO_WORKSPACE
+    const results = open.map((session) => session.stopBuild())
+    const stopped = results.filter((result) => result.stopped).length
+    if (stopped) return `Stopped ${stopped === 1 ? 'the LaTeX build' : `${stopped} LaTeX builds`}.`
+    return results.some((result) => result.cancelled) ? 'Cancelled a scheduled LaTeX build.' : 'No LaTeX build is running.'
   })
 }
