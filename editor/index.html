@@ -39,11 +39,13 @@
   <section id="log" aria-label="Compile log" hidden>
     <div class="log-heading">
       <h2 id="log-title">Build log</h2>
+      <button id="clean-aux" class="text-button" type="button" title="Remove auxiliary files left in this worktree by other tools">Clean aux files</button>
       <button id="diagnose" class="icon-button" type="button" aria-label="Diagnose with agent" title="Diagnose with agent" hidden>
         <span class="agent-icon" aria-hidden="true"></span>
       </button>
     </div>
     <p id="diagnosis-status" role="status"></p>
+    <p id="clean-status" role="status"></p>
     <p id="log-summary">Compile to see the build log.</p>
     <ul id="issues" aria-label="Build diagnostics" hidden></ul>
     <details id="raw-log" hidden>

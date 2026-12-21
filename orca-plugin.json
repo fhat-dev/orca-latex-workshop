@@ -103,10 +103,27 @@
         "default": "",
         "placeholder": "build",
         "maxLength": 500
+      },
+      {
+        "key": "buildCleanFileTypes",
+        "title": "Auxiliary files to clean",
+        "description": "Comma-separated file names, with * and ? wildcards and %DOCFILE% for the main document's name. Cleaning looks in the main document's folder and its subfolders with .tex files, and never removes files Git tracks. Empty uses LaTeX Workshop's list plus chapter .aux files.",
+        "type": "string",
+        "default": "",
+        "placeholder": "%DOCFILE%.aux, %DOCFILE%.bbl, *.aux",
+        "maxLength": 2000
+      },
+      {
+        "key": "buildCleanAndRetry",
+        "title": "Clean and retry failed builds",
+        "description": "When a build fails and the worktree has auxiliary files from another tool, build once more without them. Your files are not changed.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "commands": [
-      { "id": "build.stop", "title": "LaTeX: Stop build", "when": "workspace" }
+      { "id": "build.stop", "title": "LaTeX: Stop build", "when": "workspace" },
+      { "id": "build.clean", "title": "LaTeX: Clean auxiliary files", "when": "workspace" }
     ],
     "customEditors": [
       {

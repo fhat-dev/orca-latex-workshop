@@ -33,7 +33,7 @@ let requestInFlight = false
 let compileQueued = false
 let opening = false
 let diagnosisBusy = false
-const buildControls = setupBuildControls({ stop: $('stop-build'), compile, key: () => entry?.key, onError: (error) => showToolbarError(error) })
+const buildControls = setupBuildControls({ stop: $('stop-build'), compile, clean: $('clean-aux'), cleanStatus: $('clean-status'), key: () => entry?.key, onError: (error) => showToolbarError(error) })
 
 function toggleLog(show) {
   logToggle.setAttribute('aria-expanded', String(show))

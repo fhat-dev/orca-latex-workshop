@@ -146,3 +146,73 @@ process.exit(code === 'fail' ? 2 : 0)`
 
   await assert.rejects(build('./build.sh', { buildOutDir: '../../../elsewhere' }), /must be inside the worktree/)
 })
+
+test('clean removes untracked auxiliary files beside the document and its chapters', async (t) => {
+  const { cleanPatterns, cleanWorktree } = await import('../worker/clean.mjs')
+  const { git } = await import('../worker/files.mjs')
+  const { symlink } = await import('node:fs/promises')
+  const names = (setting) => cleanPatterns(setting, 'paper/main.tex')
+  assert.ok(names('').some((pattern) => pattern.test('main.aux')))
+  assert.ok(!names('').some((pattern) => pattern.test('notes.log')))
+  assert.ok(names('').some((pattern) => pattern.test('intro.aux')))
+  assert.deepEqual(names('%DOCFILE%.x?z, ../*.aux, a/b.log').map(String), ['/^main\\.x.z$/'])
+
+  const worktree = await tempDir(t, 'orca-build-clean-')
+  await git(worktree, 'init', '-q')
+  const outside = await tempDir(t, 'orca-build-clean-outside-')
+  await writeFile(path.join(outside, 'main.aux'), 'keep')
+  const files = {
+    'paper/main.tex': '', 'paper/main.aux': '', 'paper/main.log': '', 'paper/main.synctex.gz': '',
+    'paper/notes.log': '', 'paper/chapters/intro.tex': '', 'paper/chapters/intro.aux': '',
+    'paper/data/run.aux': '', 'paper/tracked.aux': '', 'other/main.aux': ''
+  }
+  for (const [file, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(worktree, file)), { recursive: true })
+    await writeFile(path.join(worktree, file), text)
+  }
+  await symlink(outside, path.join(worktree, 'paper', 'linked'), 'dir')
+  await git(worktree, 'add', 'paper/tracked.aux', 'paper/main.tex')
+  const result = await cleanWorktree(worktree, path.join('paper', 'main.tex'), '')
+  assert.deepEqual(result.removed.map((file) => file.split(path.sep).join('/')),
+    ['paper/chapters/intro.aux', 'paper/main.aux', 'paper/main.log', 'paper/main.synctex.gz'])
+  assert.deepEqual(result.kept.map((file) => file.split(path.sep).join('/')), ['paper/tracked.aux'])
+  for (const file of ['paper/notes.log', 'paper/data/run.aux', 'paper/tracked.aux', 'other/main.aux']) {
+    assert.equal(await readFile(path.join(worktree, file), 'utf8'), '', file)
+  }
+  assert.equal(await readFile(path.join(outside, 'main.aux'), 'utf8'), 'keep')
+})
+
+test('clean and retry rebuilds without stale auxiliary files only when there were some', { skip: process.platform === 'win32' }, async (t) => {
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-retry-')
+  // A fake engine that fails while a stale main.aux sits beside the document.
+  const bin = await fakeBin(directory, {
+    pdflatex: `for a in "$@"; do case $a in -output-directory=*) out="\${a#-output-directory=}";; esac; done
+echo run >> '${path.join(directory, 'runs')}'
+if [ -f main.aux ]; then exit 1; fi
+printf '%%PDF-1.4' > "$out/main.pdf"`
+  })
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'main.tex'), '\\documentclass{article}\n')
+  await writeFile(path.join(source, 'main.aux'), '\\stale')
+  const runs = async () => (await readFile(path.join(directory, 'runs'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length
+  const build = (settings) => buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined,
+    { engine: 'pdflatex', useLatexmk: false, texBinDir: bin, ...settings })
+
+  assert.equal((await build({})).revision, undefined)
+  assert.equal(await runs(), 1)
+  const retried = await build({ buildCleanAndRetry: true })
+  assert.ok(retried.revision, retried.error)
+  assert.match(retried.issues[0].message, /without 1 auxiliary file/)
+  assert.equal(await runs(), 3)
+  // The worktree keeps its file; only the snapshot copy was removed.
+  assert.equal(await readFile(path.join(source, 'main.aux'), 'utf8'), '\\stale')
+
+  // Nothing stale: a failed build is not repeated.
+  await rm(path.join(source, 'main.aux'))
+  await writeFile(path.join(source, 'main.tex'), 'broken')
+  await writeFile(path.join(bin, 'pdflatex'), `#!/bin/sh\necho run >> '${path.join(directory, 'runs')}'\nexit 1\n`)
+  assert.equal((await build({ buildCleanAndRetry: true })).revision, undefined)
+  assert.equal(await runs(), 4)
+})

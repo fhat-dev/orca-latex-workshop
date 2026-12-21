@@ -1,5 +1,6 @@
 // Stopping builds: the process-tree kill used by every build step, and the Stop build / Clean
 // requests and commands the editor and Orca's command palette use.
+import { cleanWorktree, describeClean } from './clean.mjs'
 
 /** Kills a build step and everything it started (latexmk runs the engine as its own child). */
 export function killTree(child) {
@@ -39,6 +40,33 @@ export function registerBuildFeatures(orca, { sessions }) {
     }
     return found
   }
+
+  async function clean(session) {
+    session.touch()
+    return cleanWorktree(session.workspace.path, session.root, session.settings.buildCleanFileTypes)
+  }
+
+  orca.panels.handle('build.clean', async ({ key } = {}) => {
+    const result = await clean(await sessionFor(key))
+    return { ...result, message: describeClean(result) }
+  })
+
+  orca.commands.register('build.clean', async () => {
+    const open = await focusedSessions()
+    if (!open.length) return 'Open a .tex file in the LaTeX Review editor first.'
+    const done = new Set()
+    const removed = []
+    const kept = []
+    for (const session of open) {
+      const id = session.workspace.path + '\0' + session.root
+      if (done.has(id)) continue
+      done.add(id)
+      const result = await clean(session)
+      removed.push(...result.removed)
+      kept.push(...result.kept)
+    }
+    return describeClean({ removed, kept })
+  })
 
   orca.panels.handle('build.stop', async ({ key } = {}) => (await sessionFor(key)).stopBuild())
 

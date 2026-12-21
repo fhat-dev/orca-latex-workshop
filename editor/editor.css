@@ -135,7 +135,11 @@ button:not(:disabled) { cursor: pointer; }
   background: var(--orca-card, Canvas);
   border-bottom: 1px solid var(--log-border);
 }
-.log-heading h2 { margin: 0; font-size: 13px; }
+.log-heading h2 { margin: 0; margin-inline-end: auto; font-size: 13px; }
+.log-heading { gap: 6px; }
+.text-button { padding: 3px 8px; border: 0; border-radius: 5px; font-size: 12px; }
+#clean-status { margin: 8px 12px; color: var(--orca-muted-foreground, CanvasText); }
+#clean-status:empty { display: none; }
 .agent-icon {
   width: 16px;
   height: 12px;

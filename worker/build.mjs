@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { retryClean } from './clean.mjs'
 import { compileDocument } from './compile.mjs'
 import { chooseEngine } from './discover.mjs'
 import { runExternalBuild } from './external-build.mjs'
@@ -40,14 +41,15 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       })
       await writeFile(root, stdout)
     }
-    const run = buildExternalCommand.trim()
-      ? await runExternalBuild({
+    const compile = () => buildExternalCommand.trim()
+      ? runExternalBuild({
         command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, signal
       })
-      : await compileDocument({
+      : compileDocument({
         root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output, useLatexmk,
         shellEscape: false, trustProjectLatexmkrc: false, signal
       })
+    const run = await retryClean(await compile(), { snapshotRoot: root, output, settings, signal, compile })
     const issues = run.issues.slice(0, 100).map((issue) => {
       if (!issue.file) return issue
       const absolute = path.resolve(path.dirname(root), issue.file)
