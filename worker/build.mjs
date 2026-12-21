@@ -7,6 +7,8 @@ import path from 'node:path'
 import { compileDocument } from './compile.mjs'
 import { chooseEngine } from './discover.mjs'
 import { copySources, isInside } from './files.mjs'
+import { issueFilter } from './log/filter.mjs'
+import { sortIssues } from './logparse.mjs'
 import { detectTools } from './tools.mjs'
 
 let toolchain
@@ -39,11 +41,12 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       })
       await writeFile(root, stdout)
     }
+    const logFilter = issueFilter(settings)
     const run = await compileDocument({
       root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output, useLatexmk,
-      shellEscape: false, trustProjectLatexmkrc: false, signal
+      shellEscape: false, trustProjectLatexmkrc: false, signal, keepIssue: logFilter.keep
     })
-    const issues = run.issues.slice(0, 100).map((issue) => {
+    const issues = sortIssues([...logFilter.problems, ...run.issues]).slice(0, 100).map((issue) => {
       if (!issue.file) return issue
       const absolute = path.resolve(path.dirname(root), issue.file)
       return isInside(snapshot, absolute)

@@ -64,6 +64,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| Badboxes in the build log | Overfull and underfull | List both kinds of badbox, one kind, or none |
+| Hide LaTeX / BibTeX / Biber log messages matching | (none) | A regular expression per tool; matching warnings and badboxes are left out of the build log. Errors are always listed |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -86,6 +88,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 
 - BibTeX and Biber problems appear in the build log as **BibTeX** or **Biber** errors and warnings, read from the bibliography log (`.blg`). Workshop finds the `.bib` file and, for entry warnings such as an empty field, the entry's line. Click one to open the `.bib` file in Orca's editor.
 - Bibliography diagnostics go to the diagnosis agent with the TeX ones.
+- To shorten a noisy log, choose which badboxes to list, or hide messages with a regular expression for each tool, such as `Font shape|hyperref: Token not allowed`. Package warnings are matched with their package name in front, as the log shows them. Errors are never hidden, and an invalid expression is ignored with a warning in the log.
 
 </details>
 

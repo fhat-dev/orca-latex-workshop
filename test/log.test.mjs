@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { buildSnapshot } from '../worker/build.mjs'
+import { issueFilter } from '../worker/log/filter.mjs'
+import { parseLog } from '../worker/logparse.mjs'
 import { bibIssues, findEntryLine, parseBiberLog, parseBibtexLog } from '../worker/log/biblog.mjs'
 import { detectTools } from '../worker/tools.mjs'
 import { issueLabel, openableLocation } from '../editor/features/log-view.js'
@@ -156,4 +158,60 @@ test('a direct build lists BibTeX problems from the .blg', async (t) => {
       JSON.stringify(result.issues))
     assert.ok(bib.some(({ message }) => /database entry for "missing"/.test(message)), `latexmk: ${useLatexmk}`)
   }
+})
+
+test('log filter: badbox modes, per-tool patterns, errors always kept', () => {
+  const over = { severity: 'badbox', message: 'Overfull \\hbox (3.0pt too wide)' }
+  const under = { severity: 'badbox', message: 'Underfull \\hbox (badness 10000)' }
+  const font = { severity: 'warning', message: 'Font shape `OT1/cmr/m/n' }
+  const bib = { severity: 'warning', message: 'empty journal', source: 'bibtex' }
+  const error = { severity: 'error', message: 'Font shape undefined' }
+  const kept = (settings, issues) => issues.filter(issueFilter(settings).keep)
+  const all = [over, under, font, bib, error]
+  assert.deepEqual(kept({}, all), all)
+  assert.deepEqual(kept({ logBadboxes: 'overfull' }, all), [over, font, bib, error])
+  assert.deepEqual(kept({ logBadboxes: 'underfull' }, all), [under, font, bib, error])
+  assert.deepEqual(kept({ logBadboxes: 'none' }, all), [font, bib, error])
+  assert.deepEqual(kept({ logLatexExclude: 'Font|Overfull' }, all), [under, bib, error])
+  assert.deepEqual(kept({ logBibtexExclude: '^empty' }, all), [over, under, font, error])
+  assert.deepEqual(kept({ logBiberExclude: '^empty' }, all), all)
+  const broken = issueFilter({ logLatexExclude: '(' , logBiberExclude: ' ' })
+  assert.equal(broken.problems.length, 1)
+  assert.match(broken.problems[0].message, /LaTeX is not a valid regular expression/)
+  assert.ok(all.every(broken.keep))
+})
+
+test('hidden badboxes do not use up the diagnostic limit', () => {
+  const log = [
+    ...Array.from({ length: 250 }, (_, i) => `Underfull \\hbox (badness 10000) in paragraph at lines ${i + 1}--${i + 2}`),
+    'LaTeX Warning: Reference `x' + "'" + ' on page 1 undefined on input line 300.'
+  ].join('\n')
+  assert.equal(parseLog(log).filter(({ severity }) => severity === 'warning').length, 0)
+  const { keep } = issueFilter({ logBadboxes: 'none' })
+  const issues = parseLog(log, { keep })
+  assert.deepEqual(issues.map(({ severity }) => severity), ['warning'])
+})
+
+test('a build follows the log settings and reports a broken pattern', async (t) => {
+  const { tools } = await detectTools()
+  if (!tools.pdflatex) return t.skip('pdfLaTeX required')
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-logfilter-build-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'main.tex'), String.raw`\documentclass{article}
+\begin{document}
+\hbox to 10pt{Much too wide for ten points}
+See \ref{nowhere}.
+\end{document}
+`)
+  const build = (settings) => buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined,
+    { engine: 'pdflatex', useLatexmk: false, ...settings })
+  const plain = await build({})
+  assert.ok(plain.issues.some(({ severity }) => severity === 'badbox'), JSON.stringify(plain.issues))
+  assert.ok(plain.issues.some(({ message }) => /nowhere/.test(message)))
+  const filtered = await build({ logBadboxes: 'none', logLatexExclude: 'nowhere', logBibtexExclude: '[' })
+  assert.ok(filtered.revision, filtered.error)
+  assert.ok(!filtered.issues.some(({ severity, message }) => severity === 'badbox' || /nowhere/.test(message)))
+  assert.match(filtered.issues[0].message, /BibTeX is not a valid regular expression/)
 })
