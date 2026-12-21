@@ -85,6 +85,20 @@
         "default": "",
         "placeholder": "/Library/TeX/texbin",
         "maxLength": 500
+      },
+      {
+        "key": "outlineFloats",
+        "title": "Show figures and tables in the outline",
+        "description": "List figures and tables, with their numbers and captions, under their sections in the LaTeX Review outline.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "outlineFolding",
+        "title": "Fold sections and environments",
+        "description": "Show fold arrows in LaTeX Review for sections, environments and % region blocks.",
+        "type": "boolean",
+        "default": true
       }
     ],
     "customEditors": [

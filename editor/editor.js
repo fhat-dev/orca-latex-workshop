@@ -2,6 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
+import { navigationExtensions, startNavigation } from './features/navigation.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -322,6 +323,13 @@ window.addEventListener('pagehide', () => {
   clearTimeout(discoveryTimer)
 }, { once: true })
 
+const navigation = {
+  context: () => entry ? { key: entry.key, sourceFile } : null,
+  jump: jumpToLine,
+  feedback: (message) => { feedback.textContent = message },
+  buildNumber: () => buildNumber
+}
+
 async function startEditor() {
   const doc = await orca.document.session({ debounceMs: 100 })
   const themeSlot = new Compartment()
@@ -348,7 +356,7 @@ async function startEditor() {
         basicSetup, StreamLanguage.define(stex), indentUnit.of('  '), EditorView.lineWrapping,
         separatorSlot.of(EditorState.lineSeparator.of(separator)), themeSlot.of(theme()),
         EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
-        EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
+        EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }), navigationExtensions(navigation),
         EditorView.updateListener.of(({ docChanged, state }) => {
           if (docChanged && !replacing) doc.change(state.sliceDoc())
         })
@@ -356,6 +364,7 @@ async function startEditor() {
     })
   })
   sourceView = view
+  startNavigation(view, navigation)
   orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
   doc.onReplace((text) => {
     // An accepted proposal can change only line endings. Adopt them, or the next keystroke

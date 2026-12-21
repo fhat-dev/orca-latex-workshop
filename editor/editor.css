@@ -257,3 +257,51 @@ button.issue-content code { text-decoration: underline; text-underline-offset: 2
 #editor { flex: 1; min-height: 0; }
 #editor .cm-editor { height: 100%; }
 #editor .cm-scroller { font-family: var(--orca-font-mono, ui-monospace, monospace); }
+
+/* Section 7: outline pane */
+.editor-row { display: flex; flex: 1; min-height: 0; }
+.editor-row #editor { min-width: 0; }
+#outline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: clamp(160px, 28%, 300px);
+  padding: 6px;
+  border-inline-end: 1px solid var(--orca-border, GrayText);
+  background: var(--orca-card, Canvas);
+}
+#outline-filter {
+  font: inherit;
+  padding: 3px 6px;
+  border: 1px solid var(--orca-border, GrayText);
+  border-radius: 5px;
+  color: inherit;
+  background: var(--orca-background, Canvas);
+}
+#outline-items { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
+#outline-status { margin: 0; color: var(--orca-muted-foreground, GrayText); }
+.outline-row {
+  display: block;
+  width: 100%;
+  padding: 2px 6px 2px calc(6px + var(--depth, 0) * 12px);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.outline-row:hover { background: var(--orca-muted, ButtonFace); }
+.outline-row:focus-visible { outline: 2px solid var(--orca-ring, Highlight); outline-offset: -2px; }
+.outline-row[aria-current] { background: var(--orca-accent, Highlight); color: var(--orca-accent-foreground, HighlightText); }
+.outline-row:not([data-kind=section]) { color: var(--orca-muted-foreground, GrayText); }
+.outline-row[aria-current]:not([data-kind=section]) { color: inherit; }
+.icon-outline {
+  width: 14px;
+  height: 12px;
+  background:
+    linear-gradient(currentColor, currentColor) 0 0 / 14px 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) 4px 50% / 10px 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) 4px 100% / 10px 1.5px no-repeat;
+}
