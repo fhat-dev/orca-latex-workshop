@@ -115,6 +115,9 @@
     "commands": [
       { "id": "wordCount.show", "title": "LaTeX: Count words", "when": "workspace" }
     ],
+    "panels": [
+      { "id": "latex", "title": "LaTeX", "icon": "file-text", "entry": "panels/latex.jsx", "ui": "components" }
+    ],
     "statusBarItems": [
       { "id": "word-count", "command": "wordCount.show", "tooltip": "Word count (texcount)" }
     ],

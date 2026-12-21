@@ -1,13 +1,21 @@
 // Section 9 extras: word count, the LaTeX panel and package documentation. main.mjs calls
 // registerExtras once and tells it which document the LaTeX Review editor is showing.
 import { ActiveDocument } from './active-document.mjs'
+import { panelState, wordCountSummary } from './panel-state.mjs'
 import { WordCounter } from './wordcount.mjs'
 
 export function registerExtras(orca, { getSettings }) {
   const active = new ActiveDocument()
   const counter = new WordCounter({ host: orca.host, active, getSettings, log: (message) => orca.log(message) }).start()
   const disposables = [
-    orca.commands.register('wordCount.show', () => counter.command())
+    orca.commands.register('wordCount.show', () => counter.command()),
+    orca.panels.handle('extras.toolbar', () => panelState(active.current(), counter.last)),
+    orca.panels.handle('extras.wordCount', async () => {
+      const document = active.current()
+      if (!document) throw new Error('Open a .tex file in the LaTeX Review editor first.')
+      if (counter.running) await counter.running.catch(() => {})
+      return wordCountSummary(await counter.refresh(document))
+    })
   ]
   return {
     active,

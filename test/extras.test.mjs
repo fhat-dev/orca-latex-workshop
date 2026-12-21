@@ -201,3 +201,55 @@ test('texcount counts the example document with its inputs', async (t) => {
   assert.equal(file.target.relative, path.join('chapters', 'more.tex'))
   assert.equal(file.count.text, 4)
 })
+
+import { buildBadge, buildSummary, issueItem, issueTarget, wordCountView } from '../panels/latex-model.js'
+import { panelState } from '../worker/extras/panel-state.mjs'
+import { toolbarActions } from '../worker/extras/toolbar-actions.mjs'
+
+test('the panel model labels builds, links diagnostics and formats word counts', () => {
+  assert.deepEqual(buildBadge(null), { label: 'No build', tone: 'neutral' })
+  assert.deepEqual(buildBadge({ status: 'building' }), { label: 'Compiling', tone: 'accent' })
+  assert.deepEqual(buildBadge({ status: 'ready', errors: 0, warnings: 0 }), { label: 'Compiled', tone: 'success' })
+  assert.deepEqual(buildBadge({ status: 'ready', errors: 0, warnings: 2 }), { label: 'Compiled with warnings', tone: 'warning' })
+  assert.deepEqual(buildBadge({ status: 'failed' }), { label: 'Build failed', tone: 'danger' })
+  assert.equal(buildSummary({ buildNumber: 0 }), null)
+  assert.equal(buildSummary({ buildNumber: 2, durationMs: 1500, errors: 1, warnings: 2, badboxes: 3 }), 'Build 2 · 1.50 s · 1 error, 2 warnings, 3 bad boxes')
+  assert.deepEqual(issueTarget({ file: null, line: 4 }, 'main.tex'), { file: 'main.tex', line: 4 })
+  for (const file of ['/abs.tex', '../up.tex', 'C:/x.tex', 'style.sty']) assert.equal(issueTarget({ file, line: 1 }, 'main.tex'), null, file)
+  assert.equal(issueTarget({ file: 'a.tex', line: null }, 'main.tex'), null)
+  const row = issueItem({ severity: 'badbox', file: 'a.tex', line: 3, message: 'Overfull \\hbox' }, 'main.tex', 0)
+  assert.deepEqual(row, { key: '0', icon: 'info', title: 'Overfull \\hbox', description: 'bad box · a.tex:3', target: { file: 'a.tex', line: 3 } })
+  assert.match(wordCountView(null).message, /Count words/)
+  assert.equal(wordCountView({ missing: true }).tone, 'warning')
+  const view = wordCountView({ total: 1234, text: 1200, headers: 20, captions: 14, headerCount: 2, floats: 1, inlineMath: 3, displayMath: 1, errors: [], scope: 'file', file: 'a.tex' })
+  assert.equal(view.title, 'a.tex')
+  assert.deepEqual(view.items[0], { label: 'Words', value: '1,234' })
+})
+
+test('the panel state follows the active document and its build', () => {
+  assert.deepEqual(panelState(null, null), { document: null, build: null, issues: [], wordCount: null, actions: [] })
+  const session = {
+    root: 'main.tex', workspace: { name: 'paper', path: '/w' },
+    buildState: () => ({
+      status: 'building', completedStatus: 'failed', buildNumber: 2, durationMs: 900, error: 'TeX exited with an error.', logTail: 'x',
+      issues: [{ severity: 'error', file: 'main.tex', line: 3, message: 'Oops' }, { severity: 'badbox', file: null, line: null, message: 'Overfull' }]
+    })
+  }
+  const document = { key: 'k', session, sourceFile: 'main.tex' }
+  const count = { key: 'k', result: { count: { total: 5, text: 5, headers: 0, captions: 0, headerCount: 0, floats: 0, inlineMath: 0, displayMath: 0, errors: [] }, target: { scope: 'project', relative: 'main.tex' } } }
+  const state = panelState(document, count)
+  assert.deepEqual(state.document, { key: 'k', root: 'main.tex', sourceFile: 'main.tex', workspace: 'paper' })
+  assert.equal(state.build.errors, 1)
+  assert.equal(state.build.badboxes, 1)
+  assert.equal(state.issues.length, 2)
+  assert.equal(state.wordCount.total, 5)
+  assert.deepEqual(state.actions.map(({ id }) => id), ['word-count'], 'Build is hidden while a build runs')
+  assert.equal(panelState(document, { ...count, key: 'other' }).wordCount, null, 'a count of another document is not shown')
+  assert.deepEqual(toolbarActions(document, false).map(({ id, input }) => [id, input]), [
+    ['build', { compile: true, key: 'k', sourceFile: 'main.tex' }],
+    ['word-count', { key: 'k', sourceFile: 'main.tex' }]
+  ])
+  const extra = [{ id: 'stop', label: 'Stop', icon: 'stop', request: 'build.stop', when: 'building' }]
+  assert.deepEqual(toolbarActions(document, true, extra).map(({ id }) => id), ['stop'])
+  assert.deepEqual(toolbarActions(document, false, extra), [])
+})

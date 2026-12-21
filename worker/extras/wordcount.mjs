@@ -147,7 +147,7 @@ export class WordCounter {
     this.running = (async () => {
       const at = this.now()
       const result = await this.count(document, { scope: options.scope, texBinDir: options.texBinDir, signal: this.controller.signal })
-      this.last = { signature, at, result }
+      this.last = { key: document.key, signature, at, result }
       if (options.enabled) await this.show(result)
       return result
     })().finally(() => { this.running = null })

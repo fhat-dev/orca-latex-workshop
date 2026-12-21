@@ -135,6 +135,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - While the plugin is enabled, Orca's own editor highlights `.tex`, `.ltx` and `.ctx` (LaTeX), `.sty`, `.cls`, `.bbx` and `.cbx` (TeX), `.dtx` (DocTeX), `.bib` (BibTeX) and `.bst` (BibTeX style) files, with `%` comments, bracket matching and auto-closing pairs. This covers `.tex` files opened with **Source**; the LaTeX Review editor keeps its own colours. Orca normally colours `.cls` as Apex; disable the plugin to get that back.
 - Code inside `minted` and `lstlisting` stays plain.
 - Turn on **Word count in status bar** to see the word count of the document in the focused LaTeX Review editor. It counts saved files with `texcount` after each build, or every **Word count interval** when automatic builds are off. Hover for text, header and caption words; click, or run **LaTeX: Count words**, to recount and see headers, floats and formulas too. **No texcount** means it isn't installed: add it with your TeX distribution (`tlmgr install texcount`) or set **Extra TeX bin folder**.
+- The **LaTeX** panel in Orca's right sidebar follows the same editor. It shows the main document, the build status with error and warning counts, **Build** and **Count words**, the word count breakdown, and the first 20 diagnostics; click one with a file and line to open it.
 
 </details>
 
@@ -155,6 +156,7 @@ Install Node.js with npm, then load your checkout:
 ```sh
 npm ci
 node --test
+orca plugin test .
 orca plugin check . --json
 orca plugin dev load . --json
 ```
