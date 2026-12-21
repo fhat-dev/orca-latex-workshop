@@ -258,56 +258,40 @@ export function toggleFont(text, math = text) {
   return ({ state, dispatch }) => {
     if (state.readOnly) return false
     const doc = state.doc.toString()
-    const edits = []
-    // Several cursors inside the same `\name{…}` unwrap it once; overlapping edits are skipped.
-    const claim = (edit) => {
-      const clash = edits.find((other) => edit.from < other.to && other.from < edit.to ||
-        (edit.from === edit.to && other.from === other.to && edit.from === other.from))
-      if (clash) return clash.from === edit.from && clash.to === edit.to ? clash : null
-      edits.push(edit)
-      return edit
-    }
-    // Each plan maps the old selection range to its new one once all edits are applied.
-    const plans = state.selection.ranges.map((range) => {
+    dispatch(state.update(state.changeByRange((range) => {
       const name = mathModeAt(doc, range.from) ? math : text
       const names = [...new Set([name, text, math])]
       if (range.empty) {
         for (const candidate of names) {
           const around = commandAround(doc, candidate, range.head)
           if (!around) continue
-          const edit = claim({ from: around.from, to: around.to, insert: doc.slice(around.argFrom, around.argTo) })
-          if (!edit) return (changes) => EditorSelection.cursor(changes.mapPos(range.head))
-          return (changes) => EditorSelection.cursor(changes.mapPos(around.from, -1) + range.head - around.argFrom)
+          // Delete `\name{` and `}` rather than replacing the whole command: when several cursors
+          // sit in the same command, changeByRange maps the repeated deletions to nothing.
+          return {
+            changes: [{ from: around.from, to: around.argFrom }, { from: around.argTo, to: around.to }],
+            range: EditorSelection.cursor(range.head - (around.argFrom - around.from))
+          }
         }
         const head = `\\${name}{`
-        const edit = claim({ from: range.from, to: range.from, insert: head + '}' })
-        if (!edit) return (changes) => EditorSelection.cursor(changes.mapPos(range.head))
-        return (changes) => EditorSelection.cursor(changes.mapPos(range.from, -1) + head.length)
+        return { changes: { from: range.from, insert: head + '}' }, range: EditorSelection.cursor(range.from + head.length) }
       }
       const selected = doc.slice(range.from, range.to)
       for (const candidate of names) {
         const head = `\\${candidate}{`
         if (selected.startsWith(head) && matchingBrace(selected, head.length - 1) === selected.length - 1) {
           const inner = selected.slice(head.length, -1)
-          claim({ from: range.from, to: range.to, insert: inner })
-          return (changes) => {
-            const from = changes.mapPos(range.from, -1)
-            return EditorSelection.range(from, from + inner.length)
+          return {
+            changes: { from: range.from, to: range.to, insert: inner },
+            range: EditorSelection.range(range.from, range.from + inner.length)
           }
         }
       }
       const head = `\\${name}{`
-      claim({ from: range.from, to: range.from, insert: head })
-      claim({ from: range.to, to: range.to, insert: '}' })
-      return (changes) => EditorSelection.range(changes.mapPos(range.from, -1), changes.mapPos(range.to, 1))
-    })
-    const changes = state.changes(edits)
-    dispatch(state.update({
-      changes,
-      selection: EditorSelection.create(plans.map((plan) => plan(changes)), state.selection.mainIndex),
-      scrollIntoView: true,
-      userEvent: 'input'
-    }))
+      return {
+        changes: [{ from: range.from, insert: head }, { from: range.to, insert: '}' }],
+        range: EditorSelection.range(range.from, range.to + head.length + 1)
+      }
+    }), { scrollIntoView: true, userEvent: 'input' }))
     return true
   }
 }

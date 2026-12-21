@@ -205,7 +205,9 @@ export function sectionHeadings(text) {
     if (level === -1) return []
     // `\renewcommand{\section}`, `\let\section`, `{\section}`: a definition, not a heading.
     const previous = tokens[index - 1]
-    if (previous?.type === 'lbrace' && !text.slice(previous.to, token.from).trim()) return []
+    const following = tokens[index + 1]
+    if (previous?.type === 'lbrace' && following?.type === 'rbrace' &&
+        !text.slice(previous.to, token.from).trim() && !text.slice(token.to, following.from).trim()) return []
     if (previous?.type === 'cmd' && DEFINITIONS.has(previous.name) && !text.slice(previous.to, token.from).trim()) return []
     return [{ level, name: token.name, star: text[token.to] === '*', from: token.from, to: token.to }]
   })

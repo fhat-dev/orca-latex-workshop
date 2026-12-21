@@ -292,3 +292,17 @@ test('review round 1: several cursors, verbatim items, mixed promotes, redefinit
   assert.equal(sectionHeadings('\\renewcommand{\\section}{x}\n\\let\\subsection\\relax\n\\def\\paragraph{}\n\\section{Real}').length, 1)
   assert.equal(run(commands.shiftSections(1), '\\renewcommand{\\section}{x}|'), null)
 })
+
+test('review round 2: touching selections and grouped headings', () => {
+  const bold = commands.toggleFont('textbf', 'mathbf')
+  let state = stateOf('«ab»«cd»')
+  bold({ state, dispatch: (tr) => { state = tr.state } })
+  assert.equal(state.sliceDoc(), '\\textbf{ab}\\textbf{cd}')
+  assert.deepEqual(state.selection.ranges.map(({ from, to }) => state.sliceDoc(from, to)), ['\\textbf{ab}', '\\textbf{cd}'])
+  state = stateOf('|«ab»')
+  bold({ state, dispatch: (tr) => { state = tr.state } })
+  assert.equal(state.sliceDoc(), '\\textbf{}\\textbf{ab}')
+  assert.equal(run(bold, 'x \\textbf{a|b|c} y \\textbf{d|}'), 'x a|b|c y d|')
+  assert.equal(run(commands.shiftSections(-1), '{\\subsection{A}}|'), '{\\section{A}}|')
+  assert.equal(sectionHeadings('\\renewcommand{\\section}{x}{\\section{A}}').length, 1)
+})
