@@ -81,6 +81,16 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Badboxes in the build log | Overfull and underfull | List both kinds of badbox, one kind, or none |
 | Notify about build problems | Off | Shows a desktop notification when a preview build has errors, or errors and warnings |
 | Hide LaTeX / BibTeX / Biber log messages matching | (none) | A regular expression per tool; matching warnings and badboxes are left out of the build log. Errors are always listed |
+| Lint with ChkTeX | Off | Checks the saved document and its inputs with ChkTeX after each build |
+| ChkTeX options | (none) | Extra ChkTeX options, such as `-n22 -n30`; output and file options are ignored |
+| Lint with LaCheck | Off | Also checks the saved document and its inputs with LaCheck after each build |
+| Check citations | Off | Lists unused bibliography entries and undefined citations with checkcites after each successful build |
+| Report duplicate labels | Off | Shows every place a `\label` name is defined more than once |
+| Format .tex files on save | (none) | Fixes applied when you save a `.tex` file in Orca's editor: `quotes`, `inline-math`, `display-math`, `tex-fmt` |
+| Format .bib files on save | Off | Tidies a `.bib` file when you save it in Orca's editor |
+| .bib sort order | (none) | Sorts entries on save, such as `year-desc, key`; empty keeps the order |
+| .bib first fields | (none) | Fields to put first in each entry, such as `author, title, year` |
+| .bib format options | (none) | `indent=2` or `tab`, `align=true`, `case=lower`, `upper` or `keep`, `trailingComma=true`, `surround=braces`, `quotes` or `keep`, `duplicates=comment` |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -125,6 +135,16 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - **Raw TeX log (end)** colours errors and the source line TeX stopped at, warnings, and badboxes.
 - With **Notify about build problems** on, a preview build with errors (or warnings, if chosen) shows a desktop notification with the first message. A build with the same message as the previous one stays quiet, so saving repeatedly while you fix it does not pile up notifications. Proposal and inline-diff builds never notify.
 - To shorten a noisy log, choose which badboxes to list, or hide messages with a regular expression for each tool, such as `Font shape|hyperref: Token not allowed`. Package warnings are matched with their package name in front, as the log shows them. Errors are never hidden, and an invalid expression is ignored with a warning in the log.
+<summary><strong>Lint and format</strong></summary>
+
+- Turn on **Lint with ChkTeX** to check the document after each build. ChkTeX reads the saved main document and the files it inputs, and its warnings appear under **Lint** in the build log, with file, line and column. Click one to jump there. A `.chktexrc` beside the main document is read too.
+- Turn on **Lint with LaCheck** for a second checker. It overlaps with ChkTeX but also reports unmatched `\begin` and `\end`.
+- Turn on **Check citations** to run `checkcites` after each successful build. The Lint group lists citations missing from the bibliography, at the first place they are cited, and bibliography entries that are never cited, at their line in the `.bib` file.
+- Turn on **Report duplicate labels** to see each place a `\label` name is defined more than once, across the main document and the files it inputs. TeX only says that some labels are multiply defined. Commented-out labels and labels in `verbatim`-like environments are ignored.
+- Lint warnings are included when you send a build to the diagnosis agent. If a lint tool is not installed or fails, the Lint group says so and the build is unaffected.
+- Click the agent icon in the Lint heading to have an agent fix the warnings. It uses the same tab as build diagnosis, or asks you to choose an agent the first time. Unlike a diagnosis, the agent edits the source files in the current worktree: it fixes the clear cases, skips false positives and lists what it changed.
+- **Format .tex files on save** lists fixes to apply when you save a `.tex` file in Orca's editor (**Source**): `quotes` turns `"text"` into ``` ``text'' ```, `inline-math` turns `$x$` into `\(x\)`, `display-math` turns `$$x$$` into `\[x\]`, and `tex-fmt` runs [tex-fmt](https://github.com/WGUNDERWOOD/tex-fmt) when it is installed, with its settings from a `tex-fmt.toml` in your project. Comments, verbatim text, `\verb`, URLs, labels and file names are left alone, and a paragraph whose quotes or dollar signs do not pair up is not changed. Quotes are left alone when babel makes `"` a shorthand, as in German.
+- Turn on **Format .bib files on save** to tidy bibliography files when you save them in Orca's editor: one field per line, a two-space indent, lowercase entry types and field names, and values in braces. Comments, `@string`, `@preamble` and `@comment` are kept. The other `.bib` settings add sorting, a field order, aligned `=` signs, quotes instead of braces and `@comment` around repeated keys. A file that cannot be parsed is saved unchanged, and the reason is in the plugin log.
 
 </details>
 
@@ -180,6 +200,7 @@ LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as yo
 - **kpsewhich.** For citation completion it runs `kpsewhich` to find a `.bib` file named in the document that is not in the worktree, as TeX would. It reads that file only.
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, or the `bibtex8`, `bibtexu`, `upbibtex` or `pbibtex` a `% !BIB program` comment names, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Your external build command.** Only when you set **External build command**: it runs that program as you, on the build snapshot, with the same tool search path. Whatever it runs, such as `make` reading the project's Makefile, is outside Workshop's shell-escape guard.
+- **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. When you turn lint on, it runs `chktex` and `lacheck` on your saved files and `checkcites` on the build output; they only read files. With `tex-fmt` in **Format .tex files on save**, it passes the text you save through `tex-fmt --stdin`. It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`. **Clean aux files** deletes untracked files matching **Auxiliary files to clean** in your worktree, only when you ask.

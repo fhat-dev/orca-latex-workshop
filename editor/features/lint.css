@@ -1,0 +1,9 @@
+/* The "Lint" group of the build log (editor/features/lint-log.js). */
+#lint { border-top: 1px solid var(--log-border); }
+.lint-heading { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; }
+.lint-heading h3 { margin: 0; font-size: 13px; }
+.lint-notes p { margin: 6px 12px; color: var(--orca-muted-foreground, CanvasText); }
+.lint-notes:empty { display: none; }
+.lint-issues { list-style: none; padding: 0; margin: 0; }
+.lint-issues li { border-inline-start: 3px solid var(--issue-color, var(--log-border)); }
+.lint-issues li + li, .lint-issues li:first-child { border-top: 1px solid var(--log-border); }

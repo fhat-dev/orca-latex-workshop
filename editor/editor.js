@@ -5,6 +5,7 @@ import {
 import { latexCompletion } from './features/completion.js'
 import { setupBuildControls } from './features/build-controls.js'
 import { issueLabel, openableLocation, renderLog as renderRawLog } from './features/log-view.js'
+import { renderLint } from './features/lint-log.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -36,6 +37,8 @@ let compileQueued = false
 let opening = false
 let diagnosisBusy = false
 const buildControls = setupBuildControls({ stop: $('stop-build'), compile, clean: $('clean-aux'), cleanStatus: $('clean-status'), key: () => entry?.key, onError: (error) => showToolbarError(error) })
+// The agent picker serves both build diagnosis and lint fixes (editor/features/lint-log.js).
+let diagnosisRequest = 'review.diagnose'
 
 function toggleLog(show) {
   logToggle.setAttribute('aria-expanded', String(show))
@@ -144,12 +147,15 @@ function renderBuild(state) {
     buildNumber = state.buildNumber
     renderLog(state)
   }
+  // Lint can finish after its build: render it whenever it changes.
+  renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix'), scope: entry?.key })
   updateDiagnosisButton()
 }
 
 function updateDiagnosisButton() {
   const unavailable = diagnosisBusy || compile.disabled
   diagnose.disabled = unavailable
+  $('lint-fix').disabled = unavailable
   $('start-diagnosis').disabled = unavailable
 }
 
@@ -182,6 +188,9 @@ function showDiagnosisPicker(agents, previous) {
     return option
   })
   diagnosisOptions.replaceChildren(...options)
+  const fixing = diagnosisRequest === 'lint.fix'
+  $('diagnosis-title').textContent = fixing ? 'Fix lint with an agent' : 'Diagnose with an agent'
+  $('start-diagnosis').textContent = fixing ? 'Start fixing' : 'Start diagnosis'
   diagnosisPickerStatus.textContent = ''
   if (!$('log').hidden && !diagnosisPicker.open) {
     diagnosisPicker.showModal()
@@ -189,14 +198,15 @@ function showDiagnosisPicker(agents, previous) {
   }
 }
 
-async function sendDiagnosis(agent = null) {
+async function sendDiagnosis(agent = null, request = diagnosisRequest) {
   if (!entry || !buildNumber || diagnosisBusy || compile.disabled) return
+  diagnosisRequest = request
   diagnosisBusy = true
   const message = diagnosisPicker.open ? diagnosisPickerStatus : diagnosisStatus
   message.textContent = agent ? 'Starting diagnosis…' : 'Checking for an existing diagnosis…'
   updateDiagnosisButton()
   try {
-    const result = await orca.plugin.request('review.diagnose', {
+    const result = await orca.plugin.request(request, {
       key: entry.key, buildNumber, agent
     }, { timeoutMs: 120_000 })
     if (result.outcome === 'pick') {
@@ -220,7 +230,7 @@ async function sendDiagnosis(agent = null) {
   }
 }
 
-diagnose.addEventListener('click', () => void sendDiagnosis())
+diagnose.addEventListener('click', () => void sendDiagnosis(null, 'review.diagnose'))
 diagnosisForm.addEventListener('submit', (event) => {
   event.preventDefault()
   const selected = new FormData(diagnosisForm).get('agent')

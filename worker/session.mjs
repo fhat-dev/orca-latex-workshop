@@ -6,6 +6,7 @@ import { buildSnapshot } from './build.mjs'
 import { ignoredChange } from './build-paths.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
 import { isInside, readJson, writeJson } from './files.mjs'
+import { startLint } from './lint/index.mjs'
 import { Conflict, activeProposal, cleanupRunning, newCommentIds, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
 import { createSynctex } from './synctex.mjs'
 
@@ -117,6 +118,7 @@ export class Session {
       buildNumber: this.buildNumber, durationMs: this.durationMs ?? null,
       issues: this.issues, error: this.error ?? null, logTail: this.logTail ?? '',
       stopped: Boolean(this.stopped)
+      lint: this.lint ?? null
     }
   }
 
@@ -209,6 +211,8 @@ export class Session {
     const started = Date.now()
     const controller = new AbortController()
     this.buildController = controller
+    const lint = startLint(this)
+    let built = null
     try {
       const result = await buildSnapshot(
         path.join(this.directory, 'revisions'), this.workspace.path, this.root,
@@ -233,6 +237,7 @@ export class Session {
           this.watchError = 'Could not clean up older PDF revisions: ' + error.message
         })
       }
+      built = revision
       this.status = revision ? 'ready' : 'failed'
     } catch (error) {
       this.stopped = controller.signal.aborted && !this.signal.aborted
@@ -246,6 +251,8 @@ export class Session {
       this.buildController = null
       this.completedStatus = this.status
       this.buildNumber += 1
+      // Lint finishes in the background and never delays the build state.
+      this.lintDone = lint.publish(built)
       if (this.pending?.automatic === false) this.status = 'building'
       this.armBuild()
       this.onBuilt?.()

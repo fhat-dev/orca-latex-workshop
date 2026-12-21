@@ -6,6 +6,8 @@ import { registerBuildFeatures } from './build-control.mjs'
 import { discoverReviewRoot } from './discover.mjs'
 import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
+import { registerFormatHooks } from './format/hooks.mjs'
+import { registerLintRequests } from './lint/fix.mjs'
 import { git, isInside } from './files.mjs'
 import { notifyBuild } from './log/notify.mjs'
 import { startServer } from './server.mjs'
@@ -34,6 +36,8 @@ export default async function activate(orca) {
   })
   settingsUpdate = settingsUpdate.then(refreshSettings)
   await settingsUpdate
+
+  const formatHooks = registerFormatHooks(orca, () => settings)
 
   async function workspace(id) {
     const { workspaces } = await orca.host.call('workspace.list')
@@ -133,6 +137,8 @@ export default async function activate(orca) {
     return { ...result, title: diagnosis.title, agentName: diagnosis.agentName, named: diagnosis.tab.named }
   })
 
+  registerLintRequests(orca, sessions)
+
   async function openSource(workspace, { file, line }) {
     if (typeof file !== 'string' || path.isAbsolute(file) || !/\.(?:tex|bib)$/i.test(file) ||
         !Number.isSafeInteger(line) || line < 1) throw new Error('Invalid TeX source location.')
@@ -162,6 +168,7 @@ export default async function activate(orca) {
 
   close = async () => {
     settingsSubscription.dispose()
+    formatHooks.dispose()
     for (const result of await Promise.allSettled(sessions.values())) {
       if (result.status === 'fulfilled') result.value.session.close()
     }
