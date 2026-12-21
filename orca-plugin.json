@@ -99,6 +99,15 @@
         "description": "In the LaTeX Review editor, Enter at the end of an \\item line starts a new \\item; on an empty \\item it ends the list.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "editEquationEnvironment",
+        "title": "Display math toggle",
+        "description": "The environment Cmd+L M (Ctrl+L M) turns \\[ … \\] into in the LaTeX Review editor.",
+        "type": "string",
+        "enum": ["equation*", "equation"],
+        "enumLabels": ["equation* (unnumbered)", "equation (numbered)"],
+        "default": "equation*"
       }
     ],
     "customEditors": [

@@ -6,14 +6,21 @@ import * as commands from './editing-commands.js'
 
 export const EDIT_DEFAULTS = Object.freeze({
   editItemOnEnter: false,
-  editShortcuts: true
+  editShortcuts: true,
+  editEquationEnvironment: 'equation*'
+})
+
+const EDIT_CHOICES = Object.freeze({
+  editEquationEnvironment: ['equation*', 'equation']
 })
 
 /** Settings with wrong types or unknown values fall back to their defaults. */
 export function editSettings(values = {}) {
   const settings = { ...EDIT_DEFAULTS }
   for (const [key, fallback] of Object.entries(EDIT_DEFAULTS)) {
-    if (typeof values[key] === typeof fallback) settings[key] = values[key]
+    if (typeof values[key] !== typeof fallback) continue
+    if (EDIT_CHOICES[key] && !EDIT_CHOICES[key].includes(values[key])) continue
+    settings[key] = values[key]
   }
   return settings
 }
@@ -43,6 +50,7 @@ export function editingBindings(settings, { context = () => ({}), notify = () =>
       ...chord('j', commands.jumpToPair),
       ...chord('w', commands.wrapInCommand),
       ...chord('Shift-w', commands.wrapInEnvironment),
+      ...chord('m', commands.toggleEquation(settings.editEquationEnvironment)),
       ...Object.entries(commands.FONT_KEYS).flatMap(([key, [text, math]]) => chord(key, commands.toggleFont(text, math)))
     )
   }

@@ -303,3 +303,35 @@ export const FONT_KEYS = Object.freeze({
   '-': ['textsubscript', 'textsubscript'],
   'Shift-b': ['mathbb', 'mathbb']
 })
+
+// ---------------------------------------------------------------------------------------------
+// Display math
+
+const EQUATIONS = new Set(['equation', 'equation*', 'displaymath'])
+
+/**
+ * Toggle the display math around the main cursor between `\[…\]` and `\begin{<environment>}…`.
+ * An enclosing `equation`, `equation*` or `displaymath` becomes `\[…\]`; other environments are
+ * left alone.
+ */
+export function toggleEquation(environment = 'equation*') {
+  return ({ state, dispatch }) => {
+    if (state.readOnly) return false
+    const pairs = pairEnvironments(state.doc.toString())
+    const pair = enclosingPairs(pairs, state.selection.main.head)
+      .filter(({ kind, name, close }) => close && (kind === 'display' || EQUATIONS.has(name))).at(-1)
+    if (!pair) return false
+    const [open, close] = pair.kind === 'display'
+      ? [`\\begin{${environment}}`, `\\end{${environment}}`]
+      : ['\\[', '\\]']
+    dispatch(state.update({
+      changes: [
+        { from: pair.open.from, to: pair.open.to, insert: open },
+        { from: pair.close.from, to: pair.close.to, insert: close }
+      ],
+      scrollIntoView: true,
+      userEvent: 'input'
+    }))
+    return true
+  }
+}

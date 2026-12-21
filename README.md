@@ -66,6 +66,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
 | LaTeX editing shortcuts | On | `Cmd+L` (`Ctrl+L`) chords in the LaTeX Review editor; see **Editing shortcuts** below |
 | Continue lists on Enter | Off | Enter at the end of an `\item` line starts a new `\item`; on an empty `\item` it ends the list |
+| Display math toggle | `equation*` | The environment `Cmd+L M` turns `\[…\]` into: `equation*` (unnumbered) or `equation` (numbered) |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -99,6 +100,7 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 | `Cmd+L 6`, `Cmd+L -` | Toggle `\textsuperscript`, `\textsubscript` |
 | `Cmd+L B`, `I`, `R`, `T`, `S`, `C` in math | Toggle `\mathbf`, `\mathit`, `\mathrm`, `\mathtt`, `\mathsf`, `\mathcal` |
 | `Cmd+L Shift+B` | Toggle `\mathbb` |
+| `Cmd+L M` | Toggle the display math around the cursor between `\[…\]` and `equation*` (see **Display math toggle**); `equation` and `displaymath` also become `\[…\]` |
 
 - With **Continue lists on Enter** on, Enter at the end of an `\item` line adds the next `\item` (`\item[]` after a description item). Enter on an empty `\item` removes it, ending the list. An open completion list still takes Enter first.
 - Font keys wrap the selection, or unwrap it when it already is that command. With no selection they unwrap the command around the cursor, or insert an empty one. Inside `\text{…}` in math they use the text commands.

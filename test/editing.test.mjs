@@ -180,3 +180,18 @@ test('every font key has a binding', () => {
   assert.ok(keys.every((key) => key === 'Enter' || key.startsWith('Mod-l ')), 'plain Mod-l stays a chord prefix')
   for (const key of ['Mod-l Mod-b', 'Mod-l b', 'Mod-l Mod--', 'Mod-l Mod-6', 'Mod-l Shift-Mod-b']) assert.ok(keys.includes(key), key)
 })
+
+test('toggle equation switches between \\[ \\] and an equation environment', () => {
+  const toggle = commands.toggleEquation('equation*')
+  assert.equal(run(toggle, 'a \\[ x| = 1 \\] b'), 'a \\begin{equation*} x| = 1 \\end{equation*} b')
+  assert.equal(run(toggle, '\\begin{equation}\n  x|\n\\end{equation}'), '\\[\n  x|\n\\]')
+  assert.equal(run(commands.toggleEquation('equation'), '\\[x|\\]'), '\\begin{equation}x|\\end{equation}')
+  assert.equal(run(toggle, '\\begin{equation}\\begin{split} x| \\end{split}\\end{equation}'), '\\[\\begin{split} x| \\end{split}\\]')
+  assert.equal(run(toggle, '\\begin{align} x| \\end{align}'), null)
+  assert.equal(run(toggle, 'plain| text'), null)
+})
+
+test('the equation environment setting accepts only its choices', () => {
+  assert.equal(editSettings({ editEquationEnvironment: 'equation' }).editEquationEnvironment, 'equation')
+  assert.equal(editSettings({ editEquationEnvironment: 'align' }).editEquationEnvironment, 'equation*')
+})
