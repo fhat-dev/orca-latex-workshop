@@ -69,6 +69,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Mark the SyncTeX location in the PDF | On | Briefly highlights the lines **Show in PDF** found |
 | PDF colors | Original | **Invert in dark mode** follows the browser's appearance; **Always invert** ignores it |
 | PDF color filter | (none) | Tunes the inversion, for example `invert=90 brightness=110 sepia=10`; also `grayscale` and `hue` (degrees) |
+| PDF zoom, PDF scrolling, PDF spreads | Viewer default | How the browser PDF first opens |
+| Open PDF thumbnails | Off | Opens the thumbnails sidebar with the browser PDF |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -87,12 +89,13 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 </details>
 
 <details>
-<summary><strong>PDF and source navigation</strong></summary>
+<summary><strong>PDF viewing and source navigation</strong></summary>
 
 - Click **Show in PDF** (the target icon) in the LaTeX Review editor, or press Cmd+Option+J (Ctrl+Alt+J on Windows and Linux), to scroll the browser PDF to the cursor's line and highlight it for a moment. Turn on **Show the cursor in the PDF after each build** to do this after every successful build.
 - Cmd-click (Ctrl-click on Windows and Linux) on the browser PDF to open the source line under the pointer. Orca opens the file in the LaTeX Review editor with the cursor on that line. **Jump from PDF to source** can switch this to a double-click or turn it off.
 - Navigation uses the SyncTeX data of the latest PDF, or of the PDF you are looking at for a click. If the file changed since that build, Workshop finds the same line by its text, or says the line is approximate.
 - Only `.tex` files in the worktree open. Text from a class, a package or a file outside the worktree shows a message instead.
+- **PDF zoom**, **PDF scrolling**, **PDF spreads** and **Open PDF thumbnails** set how the browser PDF first opens. A rebuild keeps the zoom, position, layout, spreads and thumbnails you chose in the viewer.
 - For reading in the dark, set **PDF colors** to **Invert in dark mode** or **Always invert**. Comment highlights keep their colors. Changes apply to an open browser review within a second.
 
 </details>

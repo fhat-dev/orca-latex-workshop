@@ -6,7 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { forwardSync, inverseSync, mapSnapshotLine, pdfFilterCss, pdfState, registerPdfSynctex } from '../worker/pdf-synctex.mjs'
-import { pdfViewCss } from '../browser/pdf-view.js'
+import { pdfViewCss, prepareView, viewDefaults } from '../browser/pdf-view.js'
 import { clampToPage, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
 import { createSynctex } from '../worker/synctex.mjs'
@@ -213,7 +213,8 @@ test('PDF colour filters parse into safe CSS and apply only when asked', () => {
   assert.equal(pdfFilterCss('invert=0; } body { display: none'), 'invert(0%)')
   assert.equal(pdfFilterCss('url(x) blur=4'), 'invert(100%)')
 
-  assert.deepEqual(pdfState({ settings: {} }).pdfView, { invertMode: 'never', filter: 'invert(100%)' })
+  assert.equal(pdfState({ settings: {} }).pdfView.invertMode, 'never')
+  assert.equal(pdfState({ settings: {} }).pdfView.filter, 'invert(100%)')
   assert.equal(pdfState({ settings: { pdfInvertMode: 'auto' } }).pdfView.invertMode, 'auto')
   assert.equal(pdfState({ settings: { pdfInvertMode: 'sometimes' } }).pdfView.invertMode, 'never')
 
@@ -222,4 +223,38 @@ test('PDF colour filters parse into safe CSS and apply only when asked', () => {
   assert.equal(pdfViewCss({ invertMode: 'always', filter: 'invert(100%)' }),
     'img[draggable="false"][src^="blob:"] { filter: invert(100%); }')
   assert.match(pdfViewCss({ invertMode: 'auto', filter: 'invert(100%)' }), /^@media \(prefers-color-scheme: dark\) \{ img/)
+})
+
+test('viewer defaults apply to the first PDF and the reader choices survive a rebuild', () => {
+  const view = (settings) => pdfState({ settings }).pdfView
+  assert.deepEqual(viewDefaults(view({})), { stage: {}, zoom: null, sidebar: false })
+  assert.deepEqual(viewDefaults(view({ pdfZoom: 'fit-width', pdfScrollMode: 'wrapped', pdfSpreadMode: 'odd', pdfSidebar: true })), {
+    stage: { flow: 'continuous', layout: 'grid', columns: 'auto', spread: 'odd' }, zoom: { mode: 'fit-width' }, sidebar: true
+  })
+  assert.equal(viewDefaults(view({ pdfZoom: '125' })).zoom, 1.25)
+  assert.deepEqual(viewDefaults(view({ pdfScrollMode: 'page' })).stage, { flow: 'paged', layout: 'vertical' })
+  assert.deepEqual(view({ pdfZoom: '7', pdfScrollMode: 'diagonal', pdfSpreadMode: 'all', pdfSidebar: 'yes' }),
+    { ...view({}), zoom: 'default', scrollMode: 'default', spreadMode: 'default', sidebar: false })
+
+  function fakeScope(settings = {}, open = false) {
+    const calls = []
+    const stage = { getSettings: () => settings, updateSettings: (patch) => calls.push(['settings', patch]), zoomTo: (zoom) => calls.push(['zoom', zoom]) }
+    const shell = { isOpen: (id) => open && id === 'thumbnails', open: (id) => calls.push(['open', id]) }
+    return { calls, get: (name) => ({ stage, shell })[name] }
+  }
+  const first = fakeScope()
+  prepareView({ scope: first, view: view({ pdfZoom: 'fit-page', pdfSpreadMode: 'even', pdfSidebar: true }) })
+  assert.deepEqual(first.calls, [['settings', { spread: 'even' }], ['zoom', { mode: 'fit-page' }], ['open', 'thumbnails']])
+
+  const untouched = fakeScope()
+  prepareView({ scope: untouched, view: view({}) })
+  assert.deepEqual(untouched.calls, [])
+
+  const previous = fakeScope({ flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', zoom: 2 }, true)
+  const next = fakeScope()
+  prepareView({ previous, scope: next, view: view({ pdfZoom: 'fit-page' }) })
+  assert.deepEqual(next.calls, [['settings', { flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square' }], ['open', 'thumbnails']])
+
+  const broken = { get: () => { throw new Error('not ready') } }
+  assert.doesNotThrow(() => prepareView({ scope: broken, view: view({}) }))
 })

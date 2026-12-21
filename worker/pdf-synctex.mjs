@@ -123,7 +123,11 @@ export function pdfState(session) {
     },
     pdfView: {
       invertMode: choice(settings.pdfInvertMode, ['never', 'auto', 'always'], 'never'),
-      filter: pdfFilterCss(settings.pdfFilter)
+      filter: pdfFilterCss(settings.pdfFilter),
+      zoom: choice(settings.pdfZoom, ['default', 'automatic', 'fit-width', 'fit-page', '50', '75', '100', '125', '150', '200'], 'default'),
+      scrollMode: choice(settings.pdfScrollMode, ['default', 'vertical', 'horizontal', 'wrapped', 'page'], 'default'),
+      spreadMode: choice(settings.pdfSpreadMode, ['default', 'none', 'odd', 'even'], 'default'),
+      sidebar: settings.pdfSidebar === true
     }
   }
 }

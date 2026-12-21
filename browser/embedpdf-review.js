@@ -1,5 +1,5 @@
 import { followForwardSync, installInverseSync } from './pdf-synctex.js'
-import { applyPdfView } from './pdf-view.js'
+import { applyPdfView, prepareView } from './pdf-view.js'
 
 const $ = (id) => document.getElementById(id)
 const viewerId = crypto.randomUUID()
@@ -139,6 +139,7 @@ async function show(revision) {
     const page = viewer.documents.getPageIndex(annotation.page, document.id) + 1
     compose({ revision, page, rect: reviewRect(annotation.rect) }, annotation.ref)
   })
+  prepareView({ previous: previous?.scope, scope, view: state.pdfView })
   if (viewpoint) scope.get('stage').goToPage(pageIndex, { viewpoint, behavior: 'instant' })
   if (previous) await viewer.documents.close(previous.id)
   drawn.clear()

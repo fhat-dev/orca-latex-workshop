@@ -126,6 +126,40 @@
         "default": "",
         "placeholder": "invert=90 brightness=110 sepia=10",
         "maxLength": 200
+      },
+      {
+        "key": "pdfZoom",
+        "title": "PDF zoom",
+        "description": "The zoom when the browser PDF first opens. Rebuilds keep the zoom you chose.",
+        "type": "string",
+        "enum": ["default", "automatic", "fit-width", "fit-page", "50", "75", "100", "125", "150", "200"],
+        "enumLabels": ["Viewer default", "Automatic", "Fit width", "Fit page", "50%", "75%", "100%", "125%", "150%", "200%"],
+        "default": "default"
+      },
+      {
+        "key": "pdfScrollMode",
+        "title": "PDF scrolling",
+        "description": "How the browser PDF's pages are laid out when it first opens. Rebuilds keep the layout you chose.",
+        "type": "string",
+        "enum": ["default", "vertical", "horizontal", "wrapped", "page"],
+        "enumLabels": ["Viewer default", "Vertical", "Horizontal", "Wrapped", "One page at a time"],
+        "default": "default"
+      },
+      {
+        "key": "pdfSpreadMode",
+        "title": "PDF spreads",
+        "description": "Show pages side by side when the browser PDF first opens. Odd starts spreads on odd pages, as in a printed book.",
+        "type": "string",
+        "enum": ["default", "none", "odd", "even"],
+        "enumLabels": ["Viewer default", "Single pages", "Odd spreads", "Even spreads"],
+        "default": "default"
+      },
+      {
+        "key": "pdfSidebar",
+        "title": "Open PDF thumbnails",
+        "description": "Open the thumbnails sidebar when the browser PDF first opens.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "customEditors": [
