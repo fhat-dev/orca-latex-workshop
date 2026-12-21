@@ -8,7 +8,7 @@ import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'
 import { registerCompletion } from '../worker/completion.mjs'
-import { complete, describeNumber, fold, openEnvironment, packageFilter, relativePath, shortAuthors } from '../editor/features/completion-sources.js'
+import { atShortcuts, complete, describeNumber, fold, openEnvironment, packageFilter, relativePath, shortAuthors } from '../editor/features/completion-sources.js'
 import { latexCompletion } from '../editor/features/completion.js'
 import { EditorState, StreamLanguage, stex } from '../editor/vendor/codemirror.mjs'
 
@@ -414,4 +414,33 @@ test('command completion offers built-in commands for loaded packages and projec
   const wired = await editorCompletion('\\eq|', () => data)
   const eqref = wired.options.find(({ label }) => label === '\\eqref')
   assert.equal(typeof eqref.apply, 'function')
+})
+
+test('@ shortcuts are off by default and can be extended', () => {
+  const on = { settings: { atShortcuts: true, atShortcutsCustom: '' } }
+  assert.equal(complete('x @a', '', {}), null)
+  assert.equal(complete('x @a', '', { settings: { atShortcuts: false } }), null)
+  const alpha = complete('x @a', '', on)
+  assert.equal(alpha.from, 2)
+  assert.equal(alpha.filter, false)
+  assert.deepEqual(alpha.options, [{ label: '@a', type: 'constant', detail: '\\alpha', snippet: '\\alpha' }])
+  assert.equal(complete('x @/', '', on).options[0].detail, '\\frac{}{}')
+  const brace = complete('$@{', '}', on)
+  assert.equal(brace.extend, 1)
+  assert.equal(brace.options[0].detail, '\\left\\{  \\right\\}')
+  assert.equal(complete('mail me@a', '', on), null)
+  // \\@a is a command name, not a shortcut.
+  assert.equal(complete('\\@a', '', on).options.some(({ label }) => label.startsWith('@')), false)
+  assert.ok(complete('@', '', on).options.length > 40)
+  const custom = { settings: { atShortcuts: true, atShortcutsCustom: '{"@R": "\\\\mathbb{R}", "a": null, "bad key": "x"}' } }
+  assert.deepEqual(complete('@R', '', custom).options.map(({ label, snippet }) => [label, snippet]), [['@R', '\\mathbb{R}']])
+  assert.deepEqual(complete('@a', '', custom).options, [])
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    assert.equal(atShortcuts('[1]').a, '\\alpha')
+    assert.equal(atShortcuts('{oops').a, '\\alpha')
+  } finally {
+    console.warn = warn
+  }
 })

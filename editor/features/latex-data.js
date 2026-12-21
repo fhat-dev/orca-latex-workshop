@@ -468,3 +468,18 @@ function parseCommands(table) {
 
 /** { name, args, packages, restart } */
 export const COMMANDS = parseCommands(COMMAND_TABLE)
+
+/** `@` shortcuts: the character after `@` and the snippet it inserts. */
+export const AT_SHORTCUTS = {
+  a: '\\alpha', b: '\\beta', c: '\\chi', d: '\\delta', e: '\\varepsilon', f: '\\varphi', g: '\\gamma',
+  h: '\\eta', i: '\\iota', k: '\\kappa', l: '\\lambda', m: '\\mu', n: '\\nu', o: '\\omega', p: '\\pi',
+  q: '\\theta', r: '\\rho', s: '\\sigma', t: '\\tau', u: '\\upsilon', v: '\\vee', w: '\\wedge',
+  x: '\\xi', y: '\\psi', z: '\\zeta',
+  D: '\\Delta', F: '\\Phi', G: '\\Gamma', L: '\\Lambda', O: '\\Omega', P: '\\Pi', Q: '\\Theta',
+  S: '\\Sigma', U: '\\Upsilon', X: '\\Xi', Y: '\\Psi', N: '\\nabla', I: '\\int_{${}}^{${}}',
+  0: '\\emptyset', 2: '\\sqrt{${}}', 6: '\\partial', 8: '\\infty',
+  '/': '\\frac{${}}{${}}', '%': '\\frac{${}}{${}}', '@': '\\circ', '.': '\\cdot', '*': '\\times',
+  '+': '\\bigcup', '-': '\\bigcap', '<': '\\leq', '>': '\\geq', '=': '\\equiv', '~': '\\approx',
+  '!': '\\neq', '|': '\\mid', ':': '\\colon', ',': '\\nonumber', '^': '\\hat{${}}', '_': '\\bar{${}}',
+  '(': '\\left( ${} \\right)', '[': '\\left[ ${} \\right]', '{': '\\left\\\\{ ${} \\right\\\\}'
+}

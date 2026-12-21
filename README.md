@@ -66,6 +66,8 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
 | Complete LaTeX in the editor | On | Suggests labels, citations, files, environments and commands in the LaTeX Review editor |
 | Citation fields to search | `author year title` | Bibliography fields shown and searched when completing a citation |
+| @ shortcuts | Off | Type `@` and a character for a symbol, such as `@a` for `\alpha` |
+| Custom @ shortcuts | (none) | A JSON object of extra or replaced shortcuts |
 | Largest bibliography file to read | 2048 KB | Larger `.bib` files are left out of citation completion |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
@@ -94,6 +96,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - `\input{`, `\include{`, `\subfile{`, `\includegraphics{`, `\includepdf{`, `\bibliography{` and `\addbibresource{` list matching files in the worktree, relative to the main document's folder as TeX expects. Images in a `\graphicspath` folder are also offered without the folder.
 - `\begin{` lists environments, including those the project defines with `\newenvironment` or `\newtheorem`, and inserts the matching `\end` with tab stops for typical arguments. Environments from a package, such as `align` from `amsmath`, appear when the document loads it. `\end{` suggests the innermost open environment first.
 - A backslash lists common commands, with tab stops for their arguments, and the macros the project defines with `\newcommand`, `\DeclareMathOperator` or `\def`. Commands from a package appear when the document loads it. Choosing `\ref`, `\cite`, `\begin` or `\includegraphics` opens the suggestions for its argument.
+- With **@ shortcuts** on, `@` followed by a character inserts a symbol: Greek letters (`@a` → `\alpha`, `@G` → `\Gamma`), `@/` → `\frac{}{}`, `@8` → `\infty`, `@<` → `\leq`, `@(` → `\left( \right)` and more; type `@` to see the list. **Custom @ shortcuts** adds or replaces entries with a JSON object such as `{"@R": "\\mathbb{R}", "@v": null}`; `${}` marks a tab stop and `null` removes a shortcut. The shortcuts follow the idea of LaTeX Workshop for VS Code's `@` suggestions.
 
 </details>
 

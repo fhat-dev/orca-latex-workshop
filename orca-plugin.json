@@ -102,6 +102,21 @@
         "maxLength": 200
       },
       {
+        "key": "completeAtShortcuts",
+        "title": "@ shortcuts",
+        "description": "In the LaTeX Review editor, type @ and a character for a symbol: @a gives \\alpha and @/ a fraction.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "completeAtShortcutsCustom",
+        "title": "Custom @ shortcuts",
+        "description": "A JSON object of extra or replaced shortcuts, such as {\"@R\": \"\\\\mathbb{R}\"}. Use null to remove one.",
+        "type": "string",
+        "default": "",
+        "maxLength": 4000
+      },
+      {
         "key": "indexBibMaxSizeKb",
         "title": "Largest bibliography file to read (KB)",
         "description": "Bibliography files larger than this are left out of citation completion.",

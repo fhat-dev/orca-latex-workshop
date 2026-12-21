@@ -4,7 +4,7 @@
 // `before`. `to` is always the cursor, since CodeMirror filters on the text from `from` to `to`;
 // `extend` is how many characters after the cursor an accepted option also replaces.
 // Options are plain objects; `snippet` marks a CodeMirror snippet template.
-import { CLASS_PACKAGES, COMMANDS, ENVIRONMENTS, PACKAGE_IMPLIES } from './latex-data.js'
+import { AT_SHORTCUTS, CLASS_PACKAGES, COMMANDS, ENVIRONMENTS, PACKAGE_IMPLIES } from './latex-data.js'
 
 const CITE = /\\([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
 const PATH = /\\(input|include|subfile|includeonly|includestandalone|includegraphics|includepdf|bibliography|addbibresource|addglobalbib)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
@@ -21,6 +21,9 @@ const DROP_EXTENSION = new Set(['input', 'include', 'subfile', 'includeonly', 'i
 const ENVIRONMENT = /\\(begin|end)\s*\{([a-zA-Z*@]*)$/
 // A backslash that is not itself escaped (`\\\\` is a line break), then the command's letters.
 const COMMAND = /(?<!\\)(?:\\\\)*\\([a-zA-Z@]*\*?)$/
+// `@` not inside a word or an e-mail address, and not `\@`.
+const AT = /(?<![\\@a-zA-Z0-9])@([^\s@]{0,3}|@)$/
+const CLOSERS = { '(': ')', '[': ']', '{': '}' }
 const REF = /\\([a-zA-Z]*ref|[cC]ref(?:range)?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 
 /** Labels defined in unsaved editor text, so a label typed a moment ago can be referenced. */
@@ -235,6 +238,41 @@ function commandOptions(data) {
   return options
 }
 
+/** The `@` shortcuts in effect: the defaults with the custom JSON object's entries on top. */
+export function atShortcuts(custom) {
+  const shortcuts = { ...AT_SHORTCUTS }
+  if (!custom?.trim()) return shortcuts
+  try {
+    const parsed = JSON.parse(custom)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('expected an object')
+    for (const [key, value] of Object.entries(parsed)) {
+      const name = key.replace(/^@/, '')
+      if (!name || /\s/.test(name)) continue
+      if (value === null || value === '') delete shortcuts[name]
+      else if (typeof value === 'string') shortcuts[name] = value
+    }
+  } catch (error) {
+    console.warn('Ignoring the custom @ shortcuts setting:', error.message)
+  }
+  return shortcuts
+}
+
+const shortcutCache = { custom: undefined, shortcuts: null }
+
+function atOptions(data, query) {
+  if (shortcutCache.custom !== data.settings.atShortcutsCustom) {
+    shortcutCache.custom = data.settings.atShortcutsCustom
+    shortcutCache.shortcuts = atShortcuts(shortcutCache.custom)
+  }
+  return Object.entries(shortcutCache.shortcuts)
+    .filter(([key]) => key.startsWith(query))
+    .map(([key, template]) => ({
+      label: '@' + key, type: 'constant',
+      detail: template.replace(/\$\{[^}]*\}/g, '').replace(/\\([{}])/g, '$1'),
+      snippet: template
+    }))
+}
+
 /** Splits a comma list argument: completion replaces only the item under the cursor. */
 function lastItem(argument, end) {
   const comma = argument.lastIndexOf(',')
@@ -276,6 +314,15 @@ export function complete(before, after, data, extra = {}) {
     // Inside a word such as \sec|tion, replace the rest of the name too.
     const rest = /^[a-zA-Z]*/.exec(after)[0]
     return { from: before.length - command[1].length - 1, to: before.length, extend: rest.length, options: commandOptions(data) }
+  }
+  const at = data?.settings?.atShortcuts ? AT.exec(before) : null
+  if (at) {
+    const query = at[1]
+    const closer = CLOSERS[query.at(-1)]
+    return {
+      from: before.length - query.length - 1, to: before.length, filter: false,
+      extend: closer && after.startsWith(closer) ? 1 : 0, options: atOptions(data, query)
+    }
   }
   const ref = REF.exec(before)
   if (ref && ref[1] !== 'href') {
