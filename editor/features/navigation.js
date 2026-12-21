@@ -287,6 +287,7 @@ export function startNavigation(view, host) {
     remember(open)
     clearInterval(timer)
     clearTimeout(editTimer)
+    editTimer = null
     if (open) {
       dirty = true
       void refresh()
@@ -331,6 +332,7 @@ export function startNavigation(view, host) {
   window.addEventListener('pagehide', () => {
     clearInterval(timer)
     clearTimeout(editTimer)
+    editTimer = null
     settingsChange?.dispose()
   }, { once: true })
 }
