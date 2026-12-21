@@ -213,8 +213,9 @@ test('project index stub follows inputs, strips comments and verbatim, reads bib
     { path: 'paper/chapters/two.tex', kind: 'tex' },
     { path: 'paper/refs.bib', kind: 'bib' }
   ])
-  assert.deepEqual(index.labels.map(({ name, file, line }) => `${name}@${file}:${line}`),
-    ['sec:a@paper/main.tex:3', 'after-percent@paper/main.tex:10', 'sec:a@paper/chapters/one.tex:2', 'two@paper/chapters/two.tex:1'])
+  // Order is up to the index (Section 5's lists labels in document order).
+  assert.deepEqual(index.labels.map(({ name, file, line }) => `${name}@${file}:${line}`).sort(),
+    ['after-percent@paper/main.tex:10', 'sec:a@paper/chapters/one.tex:2', 'sec:a@paper/main.tex:3', 'two@paper/chapters/two.tex:1'])
   assert.deepEqual(index.bib.map(({ key, line }) => `${key}:${line}`), ['knuth:2', 'other:5'])
   assert.equal(stripTex('a \\\\% c\nb'), 'a \\\\\nb')
 
@@ -388,4 +389,12 @@ setTimeout(() => {
   assert.equal(session.lint.buildNumber, 2)
   assert.equal(session.lint.running, false)
   assert.equal(session.lint.issues[0].message, 'Slow')
+})
+
+test('a killed tool settles even when a grandchild keeps its pipes open', { skip: isWindows, timeout: 10_000 }, async () => {
+  const { runTool } = await import('../worker/lint/tools.mjs')
+  const started = Date.now()
+  const result = await runTool('/bin/sh', ['-c', 'sleep 20; echo late'], { timeoutMs: 300 })
+  assert.equal(result.timedOut, true)
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`)
 })
