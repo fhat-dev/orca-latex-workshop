@@ -64,6 +64,10 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Automatic build delay | 300 ms | How long to wait after the last saved change |
 | Use latexmk when available | On | Lets `latexmk` run bibliography tools and repeat TeX runs |
 | Extra TeX bin folder | (none) | Searched before `PATH` and the standard install locations |
+| Preview references on hover | On | In the LaTeX Review editor, shows a label's number and source when you rest on `\ref` and similar |
+| Preview citations on hover | On | Shows the bibliography entry of a `\cite` key |
+| Preview images on hover | On | Shows the image an `\includegraphics` names |
+| Show colour swatches | Off | Draws a small square before xcolor colours |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
