@@ -7,6 +7,7 @@ import { setupBuildControls } from './features/build-controls.js'
 import { issueLabel, openableLocation, renderLog as renderRawLog } from './features/log-view.js'
 import { renderLint } from './features/lint-log.js'
 import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKeymap } from './features/synctex.js'
+import { hoverFeatures } from './features/hover.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -397,6 +398,7 @@ async function startEditor() {
           request: () => entry && orca.plugin.request('complete.index', { key: entry.key }),
           enabled: () => orca.settings.get('completeEnabled')
         }),
+        hoverFeatures({ key: () => entry?.key, file: () => sourceFile }),
         EditorView.updateListener.of(({ docChanged, state }) => {
           if (docChanged && !replacing) doc.change(state.sliceDoc())
         })

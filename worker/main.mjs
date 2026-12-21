@@ -11,6 +11,7 @@ import { registerLintRequests } from './lint/fix.mjs'
 import { git, isInside } from './files.mjs'
 import { notifyBuild } from './log/notify.mjs'
 import { registerPdfSynctex } from './pdf-synctex.mjs'
+import { registerHover } from './hover/index.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
 
@@ -158,6 +159,8 @@ export default async function activate(orca) {
       throw error
     }
   }
+
+  registerHover(orca, (key) => Promise.resolve(sessions.get(key)).then((entry) => entry?.session, () => null))
 
   orca.panels.handle('review.openSource', async ({ key, file, line }) => {
     const entry = await sessions.get(key)

@@ -508,6 +508,34 @@
         "default": "",
         "placeholder": "/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%",
         "maxLength": 1000
+      },
+      {
+        "key": "hoverReference",
+        "title": "Preview references on hover",
+        "description": "In the LaTeX Review editor, hovering \\ref, \\eqref, \\cref and similar shows the label's number from the last build and the source around it.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "hoverCitation",
+        "title": "Preview citations on hover",
+        "description": "In the LaTeX Review editor, hovering a \\cite key shows its bibliography entry.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "hoverGraphics",
+        "title": "Preview images on hover",
+        "description": "In the LaTeX Review editor, hovering \\includegraphics shows PNG, JPEG, GIF, WebP and SVG images.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "hoverColorSwatches",
+        "title": "Show colour swatches",
+        "description": "In the LaTeX Review editor, show a small swatch before xcolor colours such as \\definecolor{accent}{HTML}{3366CC} or \\textcolor{red!40}.",
+        "type": "boolean",
+        "default": false
       }
     ],
     "customEditors": [

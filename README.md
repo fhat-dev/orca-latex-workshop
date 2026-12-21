@@ -99,6 +99,10 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | PDF zoom, PDF scrolling, PDF spreads | Viewer default | How the browser PDF first opens |
 | Open PDF thumbnails | Off | Opens the thumbnails sidebar with the browser PDF |
 | External PDF viewer | (none) | A program **Show in PDF** also runs, such as Skim's `displayline` |
+| Preview references on hover | On | In the LaTeX Review editor, shows a label's number and source when you rest on `\ref` and similar |
+| Preview citations on hover | On | Shows the bibliography entry of a `\cite` key |
+| Preview images on hover | On | Shows the image an `\includegraphics` names |
+| Show colour swatches | Off | Draws a small square before xcolor colours |
 
 With automatic builds off, use **Compile** in the editor or **Rebuild** in the browser. Proposal builds use the same engine, `latexmk` preference and tool search path.
 
@@ -162,6 +166,14 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - **PDF zoom**, **PDF scrolling**, **PDF spreads** and **Open PDF thumbnails** set how the browser PDF first opens. A rebuild keeps the zoom, position, layout, spreads and thumbnails you chose in the viewer.
 - To use another PDF viewer as well, set **External PDF viewer** to its command line, starting with the program's absolute path. **Show in PDF** runs it on a copy of the latest PDF (the same file each time, so the viewer can reload it) with `%PDF%`, `%TEX%`, `%LINE%` and `%PAGE%` replaced. For Skim: `/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%`. `%TEX%` is the file in the build snapshot, as SyncTeX knows it. Clicking in an external viewer does not jump back to Orca.
 - For reading in the dark, set **PDF colors** to **Invert in dark mode** or **Always invert**. Comment highlights keep their colors. Changes apply to an open browser review within a second.
+<summary><strong>Hover previews</strong></summary>
+
+- In the LaTeX Review editor, rest the pointer on a reference such as `\ref`, `\eqref` or `\cref` to see the label's number from the last successful build, its file and line, and the source around it. For a label inside an equation, the whole environment is shown. Click the file and line to go there.
+- Rest on a `\cite` key (natbib and biblatex commands included) to see its entry: authors, title, venue and year. Entries come from the files named in `\bibliography` or `\addbibresource`, next to the main document.
+- Rest on `\includegraphics` to see a PNG, JPEG, GIF, WebP or SVG image. `\graphicspath` and names without an extension work as in TeX. PDF and EPS figures show their file, size and page size, but no image.
+- Labels and `\graphicspath` typed in the open file count before you save. Other files, including `.bib` files, are read from disk.
+- Turn each preview off under **Preview references on hover**, **Preview citations on hover** and **Preview images on hover** in the plugin settings.
+- Turn on **Show colour swatches** to see a small square before xcolor colours: `\definecolor` and `\colorlet`, `\color`, `\textcolor`, `\colorbox` and similar, in the `HTML`, `rgb`, `RGB`, `gray` and `cmyk` models, xcolor's base names and mixes such as `red!30!blue`. Colours defined in the open file are recognised.
 
 </details>
 

@@ -8,7 +8,7 @@ export {
   StateField,
   Transaction,
 } from '@codemirror/state'
-export { Decoration, EditorView, ViewPlugin, hoverTooltip, keymap, lineNumbers } from '@codemirror/view'
+export { Decoration, EditorView, ViewPlugin, WidgetType, hoverTooltip, keymap, lineNumbers } from '@codemirror/view'
 export {
   HighlightStyle,
   StreamLanguage,
