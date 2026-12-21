@@ -306,3 +306,51 @@ printf '%%PDF-1.4' > "$out/\${job:-main}.pdf"`
   assert.equal(direct.calls[1], 'bibtex8 -W thesis')
   assert.ok(direct.calls.length > 2)
 })
+
+test('root filter globs include and exclude main documents', async (t) => {
+  const { pathGlob, rootFilter } = await import('../worker/build-paths.mjs')
+  assert.ok(pathGlob('**/*.tex').test('a/b/c.tex'))
+  assert.ok(pathGlob('**/*.tex').test('c.tex'))
+  assert.ok(!pathGlob('src/*.tex').test('src/a/b.tex'))
+  const filter = rootFilter('paper/**, main.tex, !**/figures/**, !draft-*.tex')
+  assert.ok(filter('paper/a/main.tex'))
+  assert.ok(filter('other/main.tex'))
+  assert.ok(!filter('paper/figures/plot.tex'))
+  assert.ok(!filter('paper/draft-1.tex'))
+  assert.ok(!filter('notes.tex'))
+  assert.ok(rootFilter('')('anything.tex'))
+  assert.ok(!rootFilter('!figures/*')('figures/x.tex'))
+
+  const { discoverReviewRoot } = await import('../worker/discover.mjs')
+  const worktree = await tempDir(t, 'orca-build-filter-')
+  await mkdir(path.join(worktree, 'figures'))
+  const figure = '\\documentclass{standalone}\n\\begin{document}x\\end{document}\n'
+  await writeFile(path.join(worktree, 'main.tex'), '\\documentclass{article}\n')
+  await writeFile(path.join(worktree, 'figures', 'plot.tex'), figure)
+  assert.equal((await discoverReviewRoot(worktree, figure, true)).root, path.join('figures', 'plot.tex'))
+  // Excluded: the standalone figure belongs to the nearest main document instead.
+  const filtered = await discoverReviewRoot(worktree, figure, true, { rootFilter: '!figures/**' })
+  assert.deepEqual(filtered, { root: 'main.tex', roots: ['main.tex'], sourceFile: path.join('figures', 'plot.tex') })
+})
+
+test('extra search folders reach TeX', async (t) => {
+  const { searchPaths } = await import('../worker/build-paths.mjs')
+  const snapshot = path.join(path.sep, 'snap', 'source')
+  const { dirs, warnings } = searchPaths('styles, bib//, /opt/tex, ~/texmf/tex, ../outside', snapshot)
+  assert.deepEqual(dirs, [path.join(snapshot, 'styles'), path.join(snapshot, 'bib') + path.sep + path.sep, '/opt/tex', path.join(os.homedir(), 'texmf', 'tex')])
+  assert.match(warnings[0], /Ignored the search folder \.\.\/outside/)
+
+  const { detectTools } = await import('../worker/tools.mjs')
+  if (!(await detectTools()).tools.pdflatex) return t.skip('pdfLaTeX required')
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-paths-')
+  const source = path.join(directory, 'source')
+  await mkdir(path.join(source, 'shared', 'styles'), { recursive: true })
+  await writeFile(path.join(source, 'shared', 'styles', 'housestyle.sty'), '\\ProvidesPackage{housestyle}\n\\newcommand\\house{House}\n')
+  await writeFile(path.join(source, 'main.tex'), '\\documentclass{article}\n\\usepackage{housestyle}\n\\begin{document}\\house\\end{document}\n')
+  const build = (settings) => buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined,
+    { engine: 'pdflatex', useLatexmk: false, ...settings })
+  assert.equal((await build({})).revision, undefined)
+  const found = await build({ buildSearchPaths: 'shared//' })
+  assert.ok(found.revision, found.error)
+})

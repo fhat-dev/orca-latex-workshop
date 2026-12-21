@@ -122,9 +122,10 @@ export function buildEnv(options, dir) {
     half_error_line: '238',
     // Unsaved buffers come first, then the project folder, then TeX's own tree (the trailing
     // empty entry). BibTeX runs inside the output folder but its .bib files sit with the sources.
-    TEXINPUTS: [options.overlayDir, dir, ''].filter((entry) => entry !== undefined).join(path.delimiter),
-    BIBINPUTS: [options.overlayDir, dir, ''].filter((entry) => entry !== undefined).join(path.delimiter),
-    BSTINPUTS: [options.overlayDir, dir, ''].filter((entry) => entry !== undefined).join(path.delimiter),
+    // Extra folders from the buildSearchPaths setting come after the project's.
+    TEXINPUTS: [options.overlayDir, dir, ...(options.searchPaths ?? []), ''].filter((entry) => entry !== undefined).join(path.delimiter),
+    BIBINPUTS: [options.overlayDir, dir, ...(options.searchPaths ?? []), ''].filter((entry) => entry !== undefined).join(path.delimiter),
+    BSTINPUTS: [options.overlayDir, dir, ...(options.searchPaths ?? []), ''].filter((entry) => entry !== undefined).join(path.delimiter),
     // A precompiled preamble sits in the output folder.
     TEXFORMATS: [options.outDir, ''].join(path.delimiter)
   }

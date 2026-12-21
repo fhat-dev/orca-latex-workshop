@@ -93,7 +93,7 @@ async function fileInfo(file) {
  * Runs `command` for `root` and collects the PDF, SyncTeX file and log it wrote, with the same
  * result shape as compileDocument.
  */
-export async function runExternalBuild({ command, outDirSetting = '', root, projectRoot, outDir, base, searchDirs, signal, jobname }) {
+export async function runExternalBuild({ command, outDirSetting = '', root, projectRoot, outDir, base, searchDirs, searchPaths, signal, jobname }) {
   const started = Date.now()
   const tmpDir = path.join(base, 'tmp')
   await Promise.all([mkdir(outDir, { recursive: true }), mkdir(tmpDir, { recursive: true })])
@@ -111,7 +111,7 @@ export async function runExternalBuild({ command, outDirSetting = '', root, proj
   let program = argv[0]
   // A path such as ./build.sh is the project's own script, from the snapshot root.
   if (program.includes('/') || program.includes(path.sep)) program = path.resolve(projectRoot, program)
-  const env = buildEnv({ searchDirs, outDir: target }, path.dirname(root))
+  const env = buildEnv({ searchDirs, searchPaths, outDir: target }, path.dirname(root))
   const result = await run(program, argv.slice(1), { cwd: projectRoot, env, signal })
   const steps = [{ tool: 'external', code: result.code, timedOut: result.timedOut }]
 

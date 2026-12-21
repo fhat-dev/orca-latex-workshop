@@ -135,6 +135,24 @@
         "description": "Follow % !TEX options, % !BIB program and % !BIB options comments at the top of the main document. Options that could turn on shell escape, run programs or move the output are ignored. A % !BIB comment builds without latexmk.",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "buildRootFilter",
+        "title": "Main document filter",
+        "description": "Comma-separated globs, relative to the worktree, for files that may be main documents. Start a glob with ! to exclude, for example !figures/**. A glob without / matches file names in any folder. Empty allows every .tex file with \\documentclass.",
+        "type": "string",
+        "default": "",
+        "placeholder": "!figures/**, !**/standalone-*.tex",
+        "maxLength": 1000
+      },
+      {
+        "key": "buildSearchPaths",
+        "title": "Extra TeX and bibliography folders",
+        "description": "Comma-separated folders TeX, BibTeX and Biber search after the document's own: relative to the worktree, or absolute. End a folder with // to search its subfolders too.",
+        "type": "string",
+        "default": "",
+        "placeholder": "styles, bib//",
+        "maxLength": 1000
       }
     ],
     "commands": [

@@ -3,6 +3,7 @@ import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from './files.mjs'
 import { subfileRoots } from './subfiles.mjs'
+import { rootFilter } from './build-paths.mjs'
 
 const SKIP_DIRS = new Set(['node_modules', 'build', 'dist', 'out', 'target', 'vendor', '__pycache__'])
 const MAX_DEPTH = 6
@@ -44,12 +45,14 @@ export async function findDocuments(root, { all = false } = {}) {
 }
 
 // Orca's custom editor exposes the document contents without its path.
-export async function discoverReviewRoot(worktree, prefix, complete, { subfiles } = {}) {
+export async function discoverReviewRoot(worktree, prefix, complete, { subfiles, rootFilter: filter = '' } = {}) {
   const documents = await findDocuments(worktree, { all: true })
+  // buildRootFilter: an excluded file is never a main document, even with \documentclass.
+  const mayBeRoot = rootFilter(filter)
   const candidates = await Promise.all(documents.map(async ({ path: file, rel }) => ({
     file, rel, head: await readHead(file, 64 * 1024).catch(() => null)
   })))
-  const mainFiles = candidates.filter(({ head }) => head !== null && DOCUMENTCLASS.test(head))
+  const mainFiles = candidates.filter(({ head, rel }) => head !== null && DOCUMENTCLASS.test(head) && mayBeRoot(rel))
   const matches = typeof prefix === 'string' && prefix.length <= 8192 && prefix.trim()
     ? candidates.filter(({ head }) => {
       if (head === null) return false
@@ -70,7 +73,7 @@ export async function discoverReviewRoot(worktree, prefix, complete, { subfiles 
         continue
       }
     }
-    if (DOCUMENTCLASS.test(head)) {
+    if (DOCUMENTCLASS.test(head) && mayBeRoot(rel)) {
       for (const choice of await subfileRoots(worktree, file, rel, head, subfiles)) choices.add(choice)
       continue
     }

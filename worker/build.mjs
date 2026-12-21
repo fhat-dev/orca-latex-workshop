@@ -9,6 +9,7 @@ import { compileDocument } from './compile.mjs'
 import { chooseEngine } from './discover.mjs'
 import { runExternalBuild } from './external-build.mjs'
 import { magicCompileOptions, readMagic } from './magic.mjs'
+import { searchPaths } from './build-paths.mjs'
 import { copySources, isInside } from './files.mjs'
 import { detectTools } from './tools.mjs'
 
@@ -17,7 +18,7 @@ let toolchain
 export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}, { diffBase, prepare } = {}) {
   const {
     engine: engineSetting = 'auto', useLatexmk = true, texBinDir = '', buildExternalCommand = '', buildOutDir = '',
-    buildMagicOptions = false
+    buildMagicOptions = false, buildSearchPaths = ''
   } = settings
   const folder = texBinDir.trim()
   const extraDir = folder.startsWith('~/') ? path.resolve(os.homedir(), folder.slice(2)) : folder
@@ -45,20 +46,21 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       })
       await writeFile(root, stdout)
     }
+    const extra = searchPaths(buildSearchPaths, snapshot)
     const magic = buildMagicOptions && !buildExternalCommand.trim() ? await readMagic(root) : null
     const compile = () => buildExternalCommand.trim()
       ? runExternalBuild({
-        command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, signal
+        command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, searchPaths: extra.dirs, signal
       })
       : compileDocument({
         root, projectRoot: snapshot, engine, tools, tex, searchDirs: dirs, outDir: output,
         // As in LaTeX Workshop, % !BIB comments bypass latexmk, which picks its own tool.
         useLatexmk: useLatexmk && !magic?.hasBib,
-        shellEscape: false, trustProjectLatexmkrc: false, signal,
+        shellEscape: false, trustProjectLatexmkrc: false, signal, searchPaths: extra.dirs,
         ...magicCompileOptions(magic)
       })
     const run = await retryClean(await compile(), { snapshotRoot: root, output, settings, signal, compile })
-    for (const message of [...(magic?.warnings ?? [])].reverse()) run.issues.unshift({ severity: 'warning', file: null, line: null, message })
+    for (const message of [...extra.warnings, ...(magic?.warnings ?? [])].reverse()) run.issues.unshift({ severity: 'warning', file: null, line: null, message })
     const issues = run.issues.slice(0, 100).map((issue) => {
       if (!issue.file) return issue
       const absolute = path.resolve(path.dirname(root), issue.file)

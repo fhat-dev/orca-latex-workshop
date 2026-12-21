@@ -58,7 +58,9 @@ export default async function activate(orca) {
     const { workspaceId, prefix, complete } = input ?? {}
     const context = workspaceId ? null : await orca.host.call('workspace.readContext')
     const row = await workspace(workspaceId ?? context?.workspaceId)
-    const discovery = await discoverReviewRoot(row.path, prefix, complete, { subfiles: settings.buildSubfiles })
+    const discovery = await discoverReviewRoot(row.path, prefix, complete, {
+      subfiles: settings.buildSubfiles, rootFilter: settings.buildRootFilter
+    })
     return { id: row.id, ...discovery, jump: takeJump(row.id, discovery.sourceFile) }
   })
 
