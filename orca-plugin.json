@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "latex-workshop",
   "name": "LaTeX Workshop",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "A LaTeX compiler for Orca: a .tex editor that builds with pdfLaTeX, XeLaTeX or LuaLaTeX on save, with clickable build errors and a live PDF preview in your browser. Plus AI review: comment on the PDF, an Orca agent replies and proposes edits, and you compare them side by side or with latexdiff before accepting.",
   "repository": "https://github.com/fhat-dev/orca-latex-workshop",
   "license": "MIT",
