@@ -172,3 +172,32 @@ test('hovers read the label of \\hyperref and skip citation style commands', () 
   assert.equal(hoverTarget('\\citestyle{acm}', 12), null)
   assert.deepEqual(hoverTarget('\\citep{key}', 8).values, ['key'])
 })
+
+test('a changed setting applies to the very next completion', async () => {
+  let enabled = true
+  let changed
+  let release
+  const extension = latexCompletion({
+    request: () => new Promise((resolve) => { release = () => resolve({ ...index, enabled }) }),
+    enabled: () => enabled, onSettings: (listener) => { changed = listener }
+  })
+  const state = EditorState.create({ doc: '\\ref{', extensions: extension })
+  const [source] = state.languageDataAt('autocomplete', 5)
+  const ask = async (during = () => {}) => {
+    const answer = source({ state, pos: 5 })
+    await new Promise(setImmediate)
+    during()
+    release()
+    await new Promise(setImmediate)
+    release()
+    return (await answer)?.options.length ?? 0
+  }
+  assert.equal(await ask(), 3)
+  enabled = false
+  changed()
+  assert.equal(await ask(), 0)
+  enabled = true
+  changed()
+  // Turned off again while the index of the previous change is still on its way.
+  assert.equal(await ask(() => { enabled = false; changed() }), 0)
+})

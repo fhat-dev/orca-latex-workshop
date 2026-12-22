@@ -334,11 +334,15 @@ test('viewer defaults apply to the first PDF and the reader choices survive a re
     const calls = []
     const stage = { getSettings: () => settings, updateSettings: (patch) => calls.push(['settings', patch]), zoomTo: (zoom) => calls.push(['zoom', zoom]) }
     const shell = { isOpen: (id) => open && id === 'thumbnails', open: (id) => calls.push(['open', id]) }
-    return { calls, get: (name) => ({ stage, shell })[name] }
+    const policy = { goto: { user: 'allow', lifecycle: 'allow' }, uri: { user: 'adapter' } }
+    const actions = { getSettings: () => ({ policy }), updateSettings: (patch) => calls.push(['actions', patch]) }
+    return { calls, get: (name) => ({ stage, shell, actions })[name] }
   }
+  const ignored = ['actions', { policy: { goto: { user: 'allow', lifecycle: 'block' }, uri: { user: 'adapter' } } }]
   const first = fakeScope()
   prepareView({ scope: first, view: view({ pdfZoom: 'fit-page', pdfSpreadMode: 'even', pdfSidebar: true }) })
-  assert.deepEqual(first.calls, [['settings', { spread: 'even' }], ['zoom', { mode: 'fit-page' }], ['open', 'thumbnails']])
+  // A chosen zoom and a rebuild's view win over the page and zoom hyperref writes into the PDF.
+  assert.deepEqual(first.calls, [ignored, ['settings', { spread: 'even' }], ['zoom', { mode: 'fit-page' }], ['open', 'thumbnails']])
 
   const untouched = fakeScope()
   prepareView({ scope: untouched, view: view({}) })
@@ -347,7 +351,7 @@ test('viewer defaults apply to the first PDF and the reader choices survive a re
   const previous = fakeScope({ flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', viewRotation: 90, zoom: 2 }, true)
   const next = fakeScope()
   prepareView({ previous, scope: next, view: view({ pdfZoom: 'fit-page' }) })
-  assert.deepEqual(next.calls, [['settings', { flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', viewRotation: 90 }], ['open', 'thumbnails']])
+  assert.deepEqual(next.calls, [ignored, ['settings', { flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', viewRotation: 90 }], ['open', 'thumbnails']])
 
   const broken = { get: () => { throw new Error('not ready') } }
   assert.doesNotThrow(() => prepareView({ scope: broken, view: view({}) }))

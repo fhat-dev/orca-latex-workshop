@@ -151,8 +151,13 @@ export function navigationExtensions(host) {
 }
 
 async function applySettings(view) {
-  const folding = await orca.settings.get('outlineFolding').catch(() => true)
-  view.dispatch({ effects: foldingSlot.reconfigure(folding === false ? [] : latexFolding) })
+  const folding = await orca.settings.get('outlineFolding').catch(() => true) !== false
+  if (folding === (foldingSlot.get(view.state) === latexFolding)) return
+  const scroll = view.scrollSnapshot()
+  view.dispatch({ effects: foldingSlot.reconfigure(folding ? latexFolding : []) })
+  // The fold gutter redraws its arrows on an edit or a scroll, not for this: start it afresh.
+  view.setState(view.state)
+  view.dispatch({ effects: scroll })
 }
 
 // Outline pane ---------------------------------------------------------------------------------

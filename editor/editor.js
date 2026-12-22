@@ -414,7 +414,8 @@ async function startEditor() {
         latexCompletion({
           request: (version) => entry && orca.plugin.request('complete.index', { key: entry.key, version }),
           scope: () => entry?.key,
-          enabled: () => orca.settings.get('completeEnabled')
+          enabled: () => orca.settings.get('completeEnabled'),
+          onSettings: (listener) => orca.settings.onDidChange(listener)
         }),
         hoverFeatures({ key: () => entry?.key, file: () => sourceFile }),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }), navigationExtensions(navigation),

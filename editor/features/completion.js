@@ -35,15 +35,21 @@ function plainInsertion(option) {
  * session, since versions of different sessions are unrelated. Completion works without it, offering only built-in commands and environments.
  * `enabled()` reads the completeEnabled setting in the frame, so the setting holds even when the
  * worker never answers (for example when the review session cannot start). Nothing is suggested
- * until it has answered once.
+ * until it has answered once. `onSettings(listener)` reports a changed setting; the next completion
+ * then waits for a fresh index instead of answering once more with the old settings.
  */
-export function latexCompletion({ request, enabled: readEnabled = () => true, scope = () => '' }) {
+export function latexCompletion({ request, enabled: readEnabled = () => true, scope = () => '', onSettings }) {
   let data = null
   let version
   let versionScope
   let enabled
   let loadedAt = 0
   let loading = null
+  let settingsChanges = 0
+  onSettings?.(() => {
+    settingsChanges += 1
+    loadedAt = 0
+  })
 
   function load() {
     if (!loading && Date.now() - loadedAt > STALE_MS) {
@@ -54,6 +60,7 @@ export function latexCompletion({ request, enabled: readEnabled = () => true, sc
         enabled = undefined
       })
       const current = scope()
+      const seen = settingsChanges
       if (current !== versionScope) version = undefined
       const index = Promise.resolve().then(() => request(version)).then((result) => {
         if (!result || result.unchanged) return
@@ -64,12 +71,12 @@ export function latexCompletion({ request, enabled: readEnabled = () => true, sc
         console.warn('LaTeX completion index unavailable:', error?.message ?? error)
       })
       loading = Promise.all([setting, index]).finally(() => {
-        loadedAt = Date.now()
+        loadedAt = seen === settingsChanges ? Date.now() : 0
         loading = null
       })
     }
     // Answer from the previous index while a fresh one loads, so typing never waits.
-    return (data && loadedAt) || !loading ? Promise.resolve(data) : loading.then(() => data)
+    return (data && loadedAt) || !loading ? Promise.resolve(data) : loading.then(() => (loadedAt ? data : load()))
   }
 
   function completeAt(state, pos, options) {

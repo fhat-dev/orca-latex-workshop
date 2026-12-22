@@ -52,6 +52,17 @@ export function viewDefaults({ zoom = 'default', scrollMode = 'default', spreadM
 }
 
 /**
+ * Keeps a PDF from choosing its own page and zoom. hyperref writes "open at page 1, fit page" into
+ * every PDF; the viewer follows it shortly after opening, undoing the view set until then. By now
+ * the viewer has queued it, so its jump is refused instead. Links the reader clicks still work.
+ */
+export function ignoreOpenAction(scope) {
+  const actions = scope.get('actions')
+  const { policy } = actions.getSettings()
+  actions.updateSettings({ policy: { ...policy, goto: { ...policy.goto, lifecycle: 'block' } } })
+}
+
+/**
  * Sets up a newly opened document's view: the reader's choices from the document it replaces
  * (a rebuild opens a new one), or the configured defaults for the first one. Zoom and position
  * are restored by the caller's viewpoint, so only the first document takes the default zoom.
@@ -59,13 +70,14 @@ export function viewDefaults({ zoom = 'default', scrollMode = 'default', spreadM
 export function prepareView({ previous, scope, view }) {
   try {
     const stage = scope.get('stage')
+    const defaults = viewDefaults(view)
+    if (previous || defaults.zoom) ignoreOpenAction(scope)
     if (previous) {
       const settings = previous.get('stage').getSettings()
       stage.updateSettings(Object.fromEntries(CARRIED.map((key) => [key, settings[key]])))
       if (previous.get('shell').isOpen(SIDEBAR)) scope.get('shell').open(SIDEBAR)
       return
     }
-    const defaults = viewDefaults(view)
     if (Object.keys(defaults.stage).length) stage.updateSettings(defaults.stage)
     if (defaults.zoom) stage.zoomTo(defaults.zoom)
     if (defaults.sidebar) scope.get('shell').open(SIDEBAR)

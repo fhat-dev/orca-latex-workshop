@@ -1,3 +1,5 @@
+import { ignoreOpenAction } from './pdf-view.js'
+
 const $ = (id) => document.getElementById(id)
 const params = new URLSearchParams(location.search)
 const proposal = params.get('proposal')
@@ -46,6 +48,8 @@ async function openPane(EmbedPDF, name, url) {
   }))
   const { document } = await viewer.documents.open({ kind: 'bytes', bytes })
   const scope = viewer.forDocument(document.id)
+  // The comparison goes to a change right after opening.
+  ignoreOpenAction(scope)
   const stage = scope.get('stage')
   const label = $(name + '-location')
   const showPage = () => {
