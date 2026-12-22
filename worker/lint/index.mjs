@@ -92,7 +92,7 @@ export function startLint(session) {
   async function finish(revision) {
     const parts = await sources
     if (enabled.checkcites && revision) {
-      parts.push(await safely('checkcites', async () => runCheckcites({ ...context, revision, index: await projectIndex() })))
+      parts.push(await safely('checkcites', async () => runCheckcites({ ...context, searchPaths: settings.buildSearchPaths, revision, index: await projectIndex() })))
     } else if (enabled.checkcites) {
       parts.push({ issues: [], notes: ['Citations are checked after a successful build.'] })
     }

@@ -31,6 +31,20 @@ export function chktexArgs(setting = '') {
   return kept
 }
 
+/**
+ * Whether a chktexrc's CmdLine blocks hold only options a person may add. chktex runs them as
+ * given, so a project's file could otherwise name an output file for it to overwrite.
+ */
+export function safeChktexrc(text) {
+  const lines = text.replace(/^[ \t]*#.*$/gm, '')
+  const blocks = [...lines.matchAll(/CmdLine\s*=?\s*\{([^}]*)\}/gi)]
+  return blocks.length === (lines.match(/CmdLine/gi) ?? []).length && blocks.every(([, body]) => {
+    const words = body.split(/\s+/).filter((word) => word && !/^-(?:q|v\d?|b0)$/.test(word))
+    return !/["'!]/.test(body) && !words.some((word) => /^(?:-l|--localrc)/.test(word)) &&
+      chktexArgs(words.join(' ')).length === words.length
+  })
+}
+
 const SEVERITY = { Error: 'error', Warning: 'warning', Message: 'info' }
 
 /**
@@ -89,7 +103,13 @@ export async function runChktex({ workspace, rootFile, extraDir, args = '', sign
   }
   const root = path.resolve(workspace, rootFile)
   const cwd = path.dirname(root)
-  const result = await runTool(tool.path, ['-q', ...chktexArgs(args), '-f', CHKTEX_FORMAT, path.basename(root)], {
+  const rc = await readFile(path.join(cwd, '.chktexrc'), 'latin1').catch(() => '')
+  if (!safeChktexrc(rc)) {
+    return { issues: [], notes: ['ChkTeX did not run: the CmdLine setting in .chktexrc has options the plugin does not allow.'] }
+  }
+  // With one column per tab, chktex's columns are byte offsets. `./` keeps a file name that starts
+  // with - from being read as an option.
+  const result = await runTool(tool.path, ['-q', ...chktexArgs(args), '-STabSize=1', '-f', CHKTEX_FORMAT, './' + path.basename(root)], {
     cwd, signal, env: { ...process.env, PATH: [...tool.dirs, process.env.PATH ?? ''].join(path.delimiter) }
   })
   if (signal?.aborted) return { issues: [], notes: [] }

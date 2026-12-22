@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { chktexArgs, CHKTEX_FORMAT, parseChktex, runChktex } from '../worker/lint/chktex.mjs'
+import { chktexArgs, CHKTEX_FORMAT, parseChktex, runChktex, safeChktexrc } from '../worker/lint/chktex.mjs'
 import { combineLint, startLint } from '../worker/lint/index.mjs'
 import { charColumn, findTool, projectPath } from '../worker/lint/tools.mjs'
 
@@ -149,6 +149,42 @@ test('real chktex lints the root and its inputs', async (t) => {
   assert.equal(sub.column, 3)
 })
 
+test('a file name that starts with a dash is not an option to the linters', { skip: isWindows }, async (t) => {
+  const { runLacheck } = await import('../worker/lint/lacheck.mjs')
+  const directory = await tempDir(t)
+  await writeFile(path.join(directory, '-omain.tex'), 'x\n')
+  const report = `process.stderr.write(JSON.stringify(process.argv.slice(2))); process.exit(1)`
+  await fakeTool(directory, 'lacheck', report)
+  const extraDir = await fakeTool(directory, 'chktex', report)
+  for (const run of [runChktex, runLacheck]) {
+    const { notes } = await run({ workspace: directory, rootFile: '-omain.tex', extraDir })
+    assert.match(notes[0], /"\.\/-omain\.tex"\]$/)
+  }
+})
+
+test('chktex does not run with a project rc file that could write files', async (t) => {
+  assert.equal(safeChktexrc('# CmdLine { -oout }\nCmdLine\n{\n  -n22 -v1 -e16\n}\nQuoteStyle = Logical\n'), true)
+  for (const text of ['CmdLine { -oout }', 'cmdline={ -n -oout }', 'CmdLine { -n1 # }\n -oout }', 'CmdLine { other.tex }', 'CmdLine { -lrc }']) {
+    assert.equal(safeChktexrc(text), false, text)
+  }
+  if (!(await findTool('chktex', '')).path) return
+  const directory = await tempDir(t)
+  await writeFile(path.join(directory, 'main.tex'), 'a "x"\n')
+  await writeFile(path.join(directory, 'notes.txt'), 'keep')
+  await writeFile(path.join(directory, '.chktexrc'), 'CmdLine { -onotes.txt }\n')
+  const { notes } = await runChktex({ workspace: directory, rootFile: 'main.tex', extraDir: '' })
+  assert.match(notes[0], /CmdLine/)
+  assert.equal(await readFile(path.join(directory, 'notes.txt'), 'utf8'), 'keep')
+})
+
+test('real chktex columns are right after tabs', async (t) => {
+  if (!(await findTool('chktex', '')).path) return t.skip('chktex is not installed')
+  const directory = await tempDir(t)
+  await writeFile(path.join(directory, 'main.tex'), '\tab "x" y\n')
+  const { issues } = await runChktex({ workspace: directory, rootFile: 'main.tex', extraDir: '', args: '-STabSize=4' })
+  assert.deepEqual(issues.filter(({ code }) => code === 18).map(({ column, length }) => [column, length]), [[5, 1], [7, 1]])
+})
+
 test('a preview build carries lint results in its build state', { timeout: 60_000 }, async (t) => {
   const { detectTools } = await import('../worker/tools.mjs')
   const { Session } = await import('../worker/session.mjs')
@@ -240,6 +276,11 @@ test('checkcites report and citation places', async (t) => {
     '=> missing'
   ].join('\n')
   assert.deepEqual(parseCheckcites(report), { unused: ['knuth', 'unused'], undefined: ['missing'] })
+  // checkcites takes the whole line of a one-line entry as its key.
+  assert.deepEqual(parseCheckcites([
+    'Report of unused references', '=> good, title={T}, year=2000}', '=> spare, title={U}}',
+    'Report of undefined references', '=> good', '=> missing'
+  ].join('\n')), { unused: ['spare'], undefined: ['missing'] })
   const directory = await tempDir(t)
   await writeFile(path.join(directory, 'a.tex'), '% \\cite{gone}\nText \\citep[p.~3][]{x, gone}\n\\textcite{y}\n')
   const found = await findCitations(directory, { files: [{ path: 'a.tex', kind: 'tex' }] }, ['gone', 'y', 'nowhere'])
@@ -276,11 +317,31 @@ test('checkcites runs after a successful build and finds unused and undefined ke
   ])
 })
 
+test('checkcites follows the output name and the search folders', { timeout: 60_000 }, async (t) => {
+  const { runCheckcites } = await import('../worker/lint/checkcites.mjs')
+  if (!(await findTool('checkcites', '')).path) return t.skip('checkcites is not installed')
+  const snapshot = await tempDir(t)
+  await mkdir(path.join(snapshot, 'bibs'))
+  await mkdir(path.join(snapshot, 'out'))
+  await writeFile(path.join(snapshot, 'main.tex'), 'See \\cite{good}.\nAnd \\cite{missing}.\n')
+  await writeFile(path.join(snapshot, 'bibs', 'refs.bib'), '@book{good, title={T}, year=2000}\n@book{unused, title={U}, year=2001}\n')
+  // -jobname=thesis named the output.
+  await writeFile(path.join(snapshot, 'out', 'thesis.aux'), '\\relax\n\\citation{good}\n\\citation{missing}\n\\bibstyle{plain}\n\\bibdata{refs}\n')
+  const index = { files: [{ path: 'main.tex', kind: 'tex' }], bib: [{ key: 'unused', file: 'bibs/refs.bib', line: 2 }] }
+  const revision = { snapshot, root: path.join(snapshot, 'main.tex'), pdf: path.join(snapshot, 'out', 'thesis.pdf') }
+  const { issues, notes } = await runCheckcites({ workspace: snapshot, revision, index, extraDir: '', searchPaths: 'bibs' })
+  assert.deepEqual(notes, [])
+  assert.deepEqual(issues.map(({ file, line, message }) => `${file}:${line} ${message}`), [
+    'main.tex:2 Citation "missing" is not in the bibliography.',
+    'bibs/refs.bib:2 Reference "unused" is in the bibliography but never cited.'
+  ])
+})
+
 test('lint fixes go to the diagnosis tab with the warnings and ask for edits', async (t) => {
   const { Session } = await import('../worker/session.mjs')
   const { fixLint, registerLintRequests } = await import('../worker/lint/fix.mjs')
   const { diagnoseBuild } = await import('../worker/diagnose.mjs')
-  const { readdir, readFile } = await import('node:fs/promises')
+  const { readdir } = await import('node:fs/promises')
   const directory = await tempDir(t)
   const writer = path.join(directory, 'writer')
   const cache = path.join(directory, 'review')
