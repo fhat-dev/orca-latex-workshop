@@ -133,7 +133,7 @@ LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as yo
 - **Orca's `orca` CLI.** For agent reviews it runs `orca` to create one child worktree per review and remove it after cleanup, list installed agents, start an agent tab there, send it comments, wait for replies, rename and focus its tab, and send build diagnostics to a diagnosis tab.
 - **Computer Use.** To jump to an existing chat tab, it reads Orca's window and clicks the tab with `orca computer`. This needs Accessibility enabled and does nothing else.
 - **Local files.** Review data lives under `~/.local/share/orca-latex-workshop`.
-- **Network.** The browser review page is served on a private loopback address (`127.0.0.1`) with a random per-session key. The plugin makes no other network connections and collects no analytics.
+- **Network.** The browser review page is served on a private loopback address (`127.0.0.1`) with a random per-session key. The plugin makes no other network connections and collects no analytics. Biber itself downloads a bibliography when a document names one by web address.
 
 ## Development
 
