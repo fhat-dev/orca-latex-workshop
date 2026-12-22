@@ -5,9 +5,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { extraBinDir, findTool, runTool } from '../lint/tools.mjs'
 import { bibFormatOptions, formatBibtex } from './bibtex.mjs'
+import { readProjectText } from './project-text.mjs'
 import { fixTex, texFixes } from './tex-fixes.mjs'
 
 const TEX_FMT_TIMEOUT_MS = 1500
+// Reading the project must leave time for tex-fmt.
+const PROJECT_TIMEOUT_MS = 1200
+const PROJECT_BEFORE_TEX_FMT_MS = 350
+const FIXES = ['quotes', 'inline-math', 'display-math']
 
 /** tex-fmt is a Rust program: also look where cargo installs it. */
 async function findTexFmt(settings) {
@@ -21,13 +26,13 @@ async function findTexFmt(settings) {
  * Runs `tex-fmt --stdin` on `text` in `folder` (so it finds the project's tex-fmt.toml);
  * resolves with the formatted text or throws.
  */
-export async function runTexFmt(text, folder, settings, tool) {
+export async function runTexFmt(text, folder, settings, tool, { timeoutMs = TEX_FMT_TIMEOUT_MS } = {}) {
   tool ??= await findTexFmt(settings)
   if (!tool.path) throw new Error('tex-fmt is not installed. Install it or set the Extra TeX bin folder.')
   const cwd = folder && path.isAbsolute(folder) ? folder : undefined
   // Room for the whole formatted file: output past the limit fails rather than being cut off.
   const outputLimit = Math.max(4 * 1024 * 1024, 2 * Buffer.byteLength(text) + 1024 * 1024)
-  const result = await runTool(tool.path, ['--stdin'], { cwd, input: text, timeoutMs: TEX_FMT_TIMEOUT_MS, outputLimit })
+  const result = await runTool(tool.path, ['--stdin'], { cwd, input: text, timeoutMs, outputLimit })
   if (result.timedOut) throw new Error('tex-fmt took too long.')
   if (result.truncated) throw new Error('tex-fmt printed more than the plugin reads; the file was saved unformatted.')
   if (result.code !== 0 || (!result.stdout.trim() && text.trim())) {
@@ -36,9 +41,29 @@ export async function runTexFmt(text, folder, settings, tool) {
   return result.stdout
 }
 
-/** The formatted text for a save of `path`, or null to leave it unchanged. */
-/** `folder` is the saved file's absolute folder, when known (see `fileFolder`). */
-export async function formatOnSave({ path: file, text }, settings = {}, log = () => {}, { texFmt = runTexFmt, folder } = {}) {
+/** Resolves like `task(signal)`, or rejects and aborts it after `ms`. */
+async function within(ms, message, task) {
+  const controller = new AbortController()
+  let timer
+  try {
+    return await Promise.race([task(controller.signal), new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms)
+    })])
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
+/**
+ * The formatted text for a save of `path`, or null to leave it unchanged. `folder` is the saved
+ * file's absolute folder and `worktree` the folder of its project, when known (see
+ * `fileLocation`). The quote and math fixes need the project, since its main file or packages
+ * can give characters another meaning.
+ */
+export async function formatOnSave({ path: file, text }, settings = {}, log = () => {}, {
+  texFmt = runTexFmt, projectText = readProjectText, folder, worktree
+} = {}) {
   if (typeof file !== 'string' || typeof text !== 'string') return null
   let result = text
   try {
@@ -46,11 +71,19 @@ export async function formatOnSave({ path: file, text }, settings = {}, log = ()
       result = formatBibtex(text, bibFormatOptions(settings))
     } else if (/\.tex$/i.test(file)) {
       const steps = texFixes(settings.formatTexOnSave)
-      result = fixTex(result, steps)
+      folder ??= path.isAbsolute(file) ? path.dirname(file) : undefined
+      if (FIXES.some((name) => steps.has(name))) {
+        result = await within(steps.has('tex-fmt') ? PROJECT_BEFORE_TEX_FMT_MS : PROJECT_TIMEOUT_MS, 'reading the project took too long.', (signal) => {
+          if (!folder) throw new Error('its folder is not known.')
+          return projectText({ file: path.join(folder, path.basename(file)), text, worktree: worktree ?? folder, settings, signal })
+        }).then((project) => fixTex(text, steps, project), (error) => {
+          log(`Did not fix quotes or math in ${file}: ${error.message}`)
+          return text
+        })
+      }
       if (steps.has('tex-fmt')) {
         // A tex-fmt failure keeps the other fixes.
         const separator = result.includes('\r\n') ? '\r\n' : '\n'
-        folder ??= path.isAbsolute(file) ? path.dirname(file) : undefined
         result = await texFmt(result, folder, settings).then(
           (formatted) => formatted.replace(/\r?\n/g, separator),
           (error) => {
@@ -67,29 +100,30 @@ export async function formatOnSave({ path: file, text }, settings = {}, log = ()
 }
 
 /**
- * The saved file's absolute folder. Orca sends a worktree file's path relative to its
- * workspace, so a relative path is resolved against the workspace's folder.
+ * Where the saved file is: { folder, worktree }, both absolute, or {}. Orca sends a worktree
+ * file's path relative to its workspace, so a relative path is resolved against its folder.
  */
-export async function fileFolder(orca, { workspaceId, path: file }) {
-  if (typeof file !== 'string') return undefined
-  if (path.isAbsolute(file)) return path.dirname(file)
-  if (!workspaceId) return undefined
+export async function fileLocation(orca, { workspaceId, path: file }) {
+  if (typeof file !== 'string') return {}
+  const elsewhere = path.isAbsolute(file) ? { folder: path.dirname(file) } : {}
+  if (!workspaceId) return elsewhere
   const { workspaces } = await orca.host.call('workspace.list')
   const row = workspaces.find((item) => item.id === workspaceId)
-  if (!row?.path || row.hostId !== undefined && row.hostId !== 'local') return undefined
+  if (!row?.path || row.hostId !== undefined && row.hostId !== 'local') return elsewhere
   const absolute = path.resolve(row.path, file)
   const relative = path.relative(row.path, absolute)
-  return relative.startsWith('..') || path.isAbsolute(relative) ? undefined : path.dirname(absolute)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return elsewhere
+  return { folder: path.dirname(absolute), worktree: row.path }
 }
 
 export function registerFormatHooks(orca, getSettings) {
   return orca.hooks.on('editor.save.before', async (event, next) => {
     const settings = getSettings() ?? {}
-    // Only tex-fmt needs the folder; skip the workspace lookup otherwise.
-    const folder = /\.tex$/i.test(event?.path ?? '') && /tex-fmt/i.test(String(settings.formatTexOnSave ?? ''))
-      ? await fileFolder(orca, event).catch(() => undefined)
-      : undefined
-    const text = await formatOnSave(event, settings, (message) => orca.log(message), { folder })
+    // Only .tex formats need the location; skip the workspace lookup otherwise.
+    const location = /\.tex$/i.test(event?.path ?? '') && texFixes(settings.formatTexOnSave).size
+      ? await fileLocation(orca, event).catch(() => ({}))
+      : {}
+    const text = await formatOnSave(event, settings, (message) => orca.log(message), location)
     return text === null ? next() : next({ ...event, text })
   })
 }

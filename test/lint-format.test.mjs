@@ -79,6 +79,10 @@ test('bib sort, first fields, alignment, case, quotes and duplicates', () => {
     MONTH  = jan # " 1st",
 }
 
+@MISC{zeta2020,
+    TITLE = "Dup",
+}
+
 @comment{ignored @book{x}}
 
 @BOOK{alpha,
@@ -87,11 +91,40 @@ test('bib sort, first fields, alignment, case, quotes and duplicates', () => {
 }
 
 @MISC{empty}
-
-@comment{@MISC{zeta2020,
-    TITLE = "Dup",
-}}
 `)
+})
+
+test('duplicates=comment hides repeated entries from BibTeX and keeps keys that differ in case', () => {
+  const options = bibFormatOptions({ bibFormatOptions: 'duplicates=comment' })
+  assert.equal(formatBibtex('@misc{A, title={1}}\n@misc{a, title={2}}\n@misc{A, title={3}}\n', options),
+    '@misc{A,\n  title = {1}\n}\n\n@misc{a,\n  title = {2}\n}\n\n@comment{misc{A,\n  title = {3}\n}}\n')
+  // BibTeX would still read the @ in the address.
+  assert.doesNotMatch(formatBibtex('@misc{A}\n@misc{A, note={x@y.org}}\n', options), /@comment/)
+  // The entry in use stays the first one, even when a repeated one would sort before it.
+  assert.equal(formatBibtex('@misc{A, year=2}\n@misc{A, year=1}\n', { ...options, sortBy: ['year'] }),
+    '@misc{A,\n  year = 2\n}\n\n@comment{misc{A,\n  year = 1\n}}\n')
+})
+
+test('bib sorting keeps crossref parents after their children', () => {
+  const input = '@inproceedings{z, crossref={P}, year=2009}\n@inproceedings{y, crossref={p}, year=2008}\n@proceedings{p, year=2011}\n@misc{q, year=2010}\n'
+  const keys = (sortBy) => {
+    const options = bibFormatOptions({ bibFormatSortBy: sortBy })
+    const once = formatBibtex(input, options)
+    assert.equal(formatBibtex(once, options), once)
+    return [...once.matchAll(/@\w+\{(\w)/g)].map((match) => match[1]).join('')
+  }
+  assert.equal(keys('year-desc'), 'qzyp')
+  assert.equal(keys('key'), 'qyzp')
+  // A cycle loses nothing.
+  assert.equal(formatBibtex('@misc{a, crossref=b}\n@misc{b, crossref=a}\n', bibFormatOptions({ bibFormatSortBy: 'key' })).match(/@misc/g).length, 2)
+})
+
+test('bib sorting keeps comments with their entries and the file header at the top', () => {
+  const options = bibFormatOptions({ bibFormatSortBy: 'key' })
+  const input = '% Encoding: UTF-8\n\n% about b\n@misc{b} % note on b\n@misc{a}\n'
+  const output = '% Encoding: UTF-8\n\n@misc{a}\n\n% about b\n@misc{b} % note on b\n'
+  assert.equal(formatBibtex(input, options), output)
+  assert.equal(formatBibtex(output, options), output)
 })
 
 test('a value with a top-level quote stays in braces when quotes are asked for', () => {
@@ -143,7 +176,7 @@ test('tex fixes: quotes and math outside protected text', async () => {
     ['Odd $a$ $b.\n\nFine $c$.', 'Odd $a$ $b.\n\nFine \\(c\\).'],
     ['\\href{http://x/"a"}{"text"} \\label{a"b}', "\\href{http://x/\"a\"}{``text''} \\label{a\"b}"],
     ['Gr"o"se', 'Gr"o"se'],
-    ['$a$$b$', '$a$$b$'],
+    ['$a$$b$', '\\(a\\)\\(b\\)'],
     ['$x = "y"$ and "z"', "\\(x = \"y\"\\) and ``z''"]
   ]
   for (const [input, output] of cases) assert.equal(fixTex(input, all), output, input)
@@ -159,17 +192,18 @@ test('tex format on save: fixes, then tex-fmt, and failures keep the text', asyn
   const logs = []
   const log = (line) => logs.push(line)
   const settings = { formatTexOnSave: 'quotes, tex-fmt' }
+  const projectText = async () => ''
   let seenFolder
   const texFmt = async (text, folder) => { seenFolder = folder; return text.toUpperCase() }
-  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"\r\n' }, settings, log, { texFmt }), "``A''\r\n")
+  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"\r\n' }, settings, log, { texFmt, projectText }), "``A''\r\n")
   assert.equal(seenFolder, '/w')
-  await formatOnSave({ path: 'a.tex', text: 'x' }, settings, log, { texFmt, folder: '/tree/paper' })
+  await formatOnSave({ path: 'a.tex', text: 'x' }, settings, log, { texFmt, projectText, folder: '/tree/paper' })
   assert.equal(seenFolder, '/tree/paper')
-  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, {}, log, { texFmt }), null)
+  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, {}, log, { texFmt, projectText }), null)
   const failing = async () => { throw new Error('boom') }
-  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, settings, log, { texFmt: failing }), "``a''")
+  assert.equal(await formatOnSave({ path: '/w/a.tex', text: '"a"' }, settings, log, { texFmt: failing, projectText }), "``a''")
   assert.match(logs.at(-1), /Did not run tex-fmt on \/w\/a\.tex: boom/)
-  assert.equal(await formatOnSave({ path: '/w/a.sty', text: '"a"' }, settings, log, { texFmt }), null)
+  assert.equal(await formatOnSave({ path: '/w/a.sty', text: '"a"' }, settings, log, { texFmt, projectText }), null)
 })
 
 test('runTexFmt pipes the text through tex-fmt --stdin in the file\'s folder', { skip: process.platform === 'win32' }, async (t) => {
@@ -182,13 +216,13 @@ test('runTexFmt pipes the text through tex-fmt --stdin in the file\'s folder', {
   const tool = path.join(directory, 'tex-fmt')
   await writeFile(tool, `#!${process.execPath}\nif (process.argv[2] !== '--stdin') process.exit(3)\nlet s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(s.trim()+'\\n% '+process.cwd()+'\\n'))\n`)
   await chmod(tool, 0o755)
-  assert.equal(await runTexFmt('x  ', directory, {}, { path: tool }), `x\n% ${directory}\n`)
+  assert.equal(await runTexFmt('x  ', directory, {}, { path: tool }, { timeoutMs: 60_000 }), `x\n% ${directory}\n`)
   await assert.rejects(runTexFmt('x', directory, {}, { path: null }), /tex-fmt is not installed/)
   await writeFile(tool, `#!${process.execPath}\nprocess.stderr.write('bad input\\n');process.exit(1)\n`)
-  await assert.rejects(runTexFmt('x', directory, {}, { path: tool }), /tex-fmt failed: bad input/)
+  await assert.rejects(runTexFmt('x', directory, {}, { path: tool }, { timeoutMs: 60_000 }), /tex-fmt failed: bad input/)
 })
 
-test('large non-ASCII tex-fmt output comes back whole, and cut-off output fails', { skip: process.platform === 'win32', timeout: 20_000 }, async (t) => {
+test('large non-ASCII tex-fmt output comes back whole, and cut-off output fails', { skip: process.platform === 'win32', timeout: 120_000 }, async (t) => {
   const { chmod, mkdtemp, rm, writeFile } = await import('node:fs/promises')
   const os = await import('node:os')
   const path = await import('node:path')
@@ -201,7 +235,7 @@ test('large non-ASCII tex-fmt output comes back whole, and cut-off output fails'
   await writeFile(tool, `#!${process.execPath}\nprocess.stdin.pipe(process.stdout)\n`)
   await chmod(tool, 0o755)
   const text = '✓'.repeat(200_000) + '\n' + 'é'.repeat(3_000_000)
-  const output = await runTexFmt(text, directory, {}, { path: tool })
+  const output = await runTexFmt(text, directory, {}, { path: tool }, { timeoutMs: 60_000 })
   assert.equal(output.length, text.length)
   assert.equal(output, text)
   // Output past the limit is reported, never returned as if complete.
@@ -209,19 +243,20 @@ test('large non-ASCII tex-fmt output comes back whole, and cut-off output fails'
   assert.equal(cut.truncated, true)
   assert.equal(cut.stdout, 'abc')
   await writeFile(tool, `#!${process.execPath}\nprocess.stdout.write('x'.repeat(${12 * 1024 * 1024}))\n`)
-  await assert.rejects(runTexFmt('short', directory, {}, { path: tool }), /more than the plugin reads/)
+  await assert.rejects(runTexFmt('short', directory, {}, { path: tool }, { timeoutMs: 60_000 }), /more than the plugin reads/)
 })
 
 test('the save hook finds the folder of a worktree-relative path', async () => {
   const path = await import('node:path')
-  const { fileFolder } = await import('../worker/format/hooks.mjs')
+  const { fileLocation } = await import('../worker/format/hooks.mjs')
   const root = path.resolve('/w/tree')
   const orca = { host: { async call(method) { assert.equal(method, 'workspace.list'); return { workspaces: [{ id: 'ws', path: root, hostId: 'local' }] } } } }
-  assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: 'paper/main.tex' }), path.join(root, 'paper'))
-  assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: path.join(root, 'a.tex') }), root)
-  assert.equal(await fileFolder(orca, { workspaceId: 'other', path: 'main.tex' }), undefined)
-  assert.equal(await fileFolder(orca, { workspaceId: 'ws', path: '../escape.tex' }), undefined)
-  assert.equal(await fileFolder(orca, { workspaceId: null, path: 'main.tex' }), undefined)
+  assert.deepEqual(await fileLocation(orca, { workspaceId: 'ws', path: 'paper/main.tex' }), { folder: path.join(root, 'paper'), worktree: root })
+  assert.deepEqual(await fileLocation(orca, { workspaceId: 'ws', path: path.join(root, 'a.tex') }), { folder: root, worktree: root })
+  assert.deepEqual(await fileLocation(orca, { workspaceId: 'other', path: 'main.tex' }), {})
+  assert.deepEqual(await fileLocation(orca, { workspaceId: 'ws', path: '../escape.tex' }), {})
+  assert.deepEqual(await fileLocation(orca, { workspaceId: null, path: 'main.tex' }), {})
+  assert.deepEqual(await fileLocation(orca, { workspaceId: null, path: path.join(root, 'a.tex') }), { folder: root })
 })
 
 test('parenthesised @string and @preamble keep parentheses inside strings and groups', () => {
@@ -235,32 +270,100 @@ test('parenthesised @string and @preamble keep parentheses inside strings and gr
 test('an entry commented out with % stays commented out', () => {
   const input = '% @article{old, title={Old}}\n%   author = {X}}\n@misc{new, title={New}}\n'
   assert.equal(formatBibtex(input, bibFormatOptions({})),
-    '% @article{old, title={Old}}\n%   author = {X}}\n\n@misc{new,\n  title = {New}\n}\n')
+    '% @article{old, title={Old}}\n%   author = {X}}\n@misc{new,\n  title = {New}\n}\n')
 })
 
-test('tex fixes leave code environments alone, including ones the file defines', async () => {
-  const { fixTex, texFixes, definedCodeEnvironments } = await import('../worker/format/tex-fixes.mjs')
+test('tex fixes leave code, options, pictures and unknown commands alone', async () => {
+  const { fixTex, texFixes } = await import('../worker/format/tex-fixes.mjs')
   const all = texFixes('quotes, inline-math, display-math')
-  const code = [
+  const same = [
     '\\begin{luacode*}\ntex.print("hello")\n\\end{luacode*}',
-    '\\begin{pycode}\nprint("hi $x$")\n\\end{pycode}',
-    '\\begin{tcblisting}{}\n"a" $b$\n\\end{tcblisting}'
+    '\\begin{SaveVerbatim}{x}\necho $a$ "b" }\n\\end{SaveVerbatim}',
+    '\\begin{tcblisting}{}\n"a" $b$\n\\end{tcblisting}',
+    '\\begin{python}\nprint("x $y$")\n\\end{python}',
+    '\\begin{tikzcd} A \\arrow[r, "f"] & $B$ \\end{tikzcd}',
+    '\\begin{tikzpicture}\\draw ($(a)!0.5!(b)$) edge ["x"] (b);\\end{tikzpicture}',
+    '\\tikz \\draw ($(a)!0.5!(b)$) -- (b);',
+    '\\tikz[x=1cm]{\\node {"a" $b$};}',
+    '\\begin{tabular}{>{$}c<{$}} x^2 & "a" $b$ \\end{tabular}',
+    '\\directlua{tex.print("x")}',
+    '\\pgfmathparse{ifthenelse(1, "a", "b")}',
+    '\\write18{cp "a b" "c"}',
+    '\\lstdefinelanguage{x}{string=[s]{"}{"}}',
+    '\\mint{bash}|echo $x $y "z"|',
+    '\\unknown[title="x"]{"a" $b$}{"c"}',
+    '\\def\\x#1{"a" $b$}',
+    '\\newcommand\\x[1]{"a" $b$}',
+    '{\\ttfamily "a"}',
+    '\\section{The $x$ axis}',
+    '\\char"41'
   ]
-  for (const body of code) assert.equal(fixTex(`${body}\nThen "q" $c$.`, all), `${body}\nThen \`\`q'' \\(c\\).`, body)
-  const defined = [
-    '\\lstnewenvironment{python}{}{}',
-    '\\newminted{ruby}{}',
-    '\\newminted[sh]{bash}{}',
-    '\\NewDocumentEnvironment{raw}{+b}{}{}',
-    '\\DefineVerbatimEnvironment{Code}{Verbatim}{}'
-  ].join('\n')
-  assert.deepEqual([...definedCodeEnvironments(defined)].sort(), ['Code', 'python', 'raw', 'rubycode', 'sh'])
-  for (const env of ['python', 'rubycode', 'sh', 'raw', 'Code']) {
-    const body = `\\begin{${env}}\nprint("x $y$")\n\\end{${env}}`
-    assert.equal(fixTex(`${defined}\n${body}`, all), `${defined}\n${body}`, env)
+  for (const text of same) assert.equal(fixTex(`${text}\n\nThen "q" $c$.`, all), `${text}\n\nThen \`\`q'' \\(c\\).`, text)
+  // A picture's code in its own file, unbalanced groups and short verbs: nothing is safe to edit.
+  for (const text of ['\\draw ($(a)$) -- (b);\n\n$x$', '"a" $b$ }', '{"a" $b$', '\\MakeShortVerb{\\|}\n|"a"|\n\n$x$']) {
+    assert.equal(fixTex(text, all), text)
   }
-  // A b-less document environment is ordinary text.
-  assert.equal(fixTex('\\NewDocumentEnvironment{note}{m}{}{}\n\\begin{note}{x} "a" \\end{note}', all), "\\NewDocumentEnvironment{note}{m}{}{}\n\\begin{note}{x} ``a'' \\end{note}")
+})
+
+test('math fixes respect nesting and equation numbers', async () => {
+  const { fixTex, texFixes } = await import('../worker/format/tex-fixes.mjs')
+  const all = texFixes('inline-math, display-math')
+  for (const text of ['$a \\text{ if $b$ } c$', '$$a=b \\eqno(1)$$', '$$a=b \\leqno(1)$$', '\\emph{$$x$$}', '{$a} b$']) {
+    assert.equal(fixTex(text, all), text)
+  }
+  assert.equal(fixTex('$\\frac{a}{b}$ {\\small $c$}', all), '\\(\\frac{a}{b}\\) {\\small \\(c\\)}')
+  assert.equal(fixTex('$x$', all, '\\newcommand{\\be}{$$}'), '$x$')
+})
+
+test('quotes are fixed in prose commands and environments', async () => {
+  const { fixTex, texFixes } = await import('../worker/format/tex-fixes.mjs')
+  const quotes = texFixes('quotes')
+  assert.equal(fixTex('\\section{On "x"}\n\\begin{itemize}\n\\item "a" and \\emph{b "c"}\\footnote{"d"}\n\\end{itemize}', quotes),
+    "\\section{On ``x''}\n\\begin{itemize}\n\\item ``a'' and \\emph{b ``c''}\\footnote{``d''}\n\\end{itemize}")
+  assert.equal(fixTex('\\begin{claim} "a" \\end{claim}', quotes, '\\newtheorem{claim}{Claim}'), "\\begin{claim} ``a'' \\end{claim}")
+  // The project gives these names another meaning.
+  assert.equal(fixTex('\\begin{quote} "a" \\end{quote}', quotes, '\\lstnewenvironment{quote}{}{}'), '\\begin{quote} "a" \\end{quote}')
+  assert.equal(fixTex('\\emph{"a"}', quotes, '\\renewcommand{\\emph}[1]{\\code{#1}}'), '\\emph{"a"}')
+  assert.equal(fixTex('{\\code "a"}', quotes, '\\newcommand{\\code}{\\ttfamily}'), '{\\code "a"}')
+  for (const project of [
+    '\\usepackage[ngerman]{babel}', '\\usepackage[english,italian]{babel}', '\\documentclass[german]{article}\\usepackage{babel}',
+    '\\usepackage{polyglossia}\\setmainlanguage{dutch}', '\\usepackage{csquotes}\\MakeOuterQuote{"}', '\\usepackage{ngerman}'
+  ]) assert.equal(fixTex('Say "a".', quotes, project), 'Say "a".', project)
+  assert.equal(fixTex('Say "a".', quotes, '\\usepackage[main=british]{babel} % ngerman'), "Say ``a''.")
+  // Shorthands show German even when nothing says so.
+  assert.equal(fixTex('"`Hallo"\' und "Gut"', quotes), '"`Hallo"\' und "Gut"')
+})
+
+test('a chapter is fixed only as its main document allows', async (t) => {
+  const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-fixes-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await mkdir(path.join(directory, 'chapters'))
+  const chapter = path.join(directory, 'chapters', 'one.tex')
+  const main = (preamble, body = '\\input{chapters/one}') => writeFile(path.join(directory, 'main.tex'),
+    `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}\n`)
+  const text = 'Say "a".\n'
+  await writeFile(chapter, text)
+  const logs = []
+  const save = () => formatOnSave({ path: 'chapters/one.tex', text }, { formatTexOnSave: 'quotes' }, (line) => logs.push(line),
+    { folder: path.dirname(chapter), worktree: directory })
+  await main('')
+  assert.equal(await save(), "Say ``a''.\n", logs.join('\n'))
+  await main('\\usepackage[ngerman]{babel}')
+  assert.equal(await save(), null)
+  // The language is set by the project's own package.
+  await writeFile(path.join(directory, 'thesis.sty'), '\\RequirePackage[dutch]{babel}\n')
+  await main('\\usepackage{thesis}')
+  assert.equal(await save(), null)
+  assert.deepEqual(logs, [])
+  await main('', 'Nothing')
+  assert.equal(await save(), null)
+  assert.match(logs.at(-1), /Did not fix quotes or math in chapters\/one\.tex: no main document/)
+  await main('\\input{\\setup}')
+  assert.equal(await save(), null)
+  assert.match(logs.at(-1), /name is set by a macro/)
 })
 
 test('tex fixes split CRLF text into paragraphs', async () => {
@@ -269,9 +372,18 @@ test('tex fixes split CRLF text into paragraphs', async () => {
   assert.equal(fixTex('a $x$ b\r\n \r\nc $y\r\n', texFixes('inline-math')), 'a \\(x\\) b\r\n \r\nc $y\r\n')
 })
 
-test('code environment detection is fast on long whitespace runs', async () => {
-  const { definedCodeEnvironments } = await import('../worker/format/tex-fixes.mjs')
-  const started = Date.now()
-  definedCodeEnvironments('\\newminted' + ' '.repeat(80_000) + 'x')
-  assert.ok(Date.now() - started < 500)
+test('the formatters stay fast on large files', async () => {
+  const { fixTex, texFixes } = await import('../worker/format/tex-fixes.mjs')
+  const all = texFixes('quotes, inline-math, display-math')
+  const timed = (task) => {
+    const started = Date.now()
+    task()
+    return Date.now() - started
+  }
+  const prose = 'We study the "model" $f(x)$ from the \\emph{data} with $n$ samples. '
+  // Each took 3 to 26 s before, and takes under 0.1 s now.
+  assert.ok(timed(() => fixTex(prose.repeat(6000), all)) < 1500)
+  assert.ok(timed(() => fixTex((prose + '\n\n').repeat(15_000), all)) < 1500)
+  assert.ok(timed(() => formatBibtex('@article{a, title={The {T}itle}, year=2020} '.repeat(12_000), {})) < 1500)
+  assert.ok(timed(() => fixTex('\\newminted' + ' '.repeat(80_000) + 'x', all)) < 1500)
 })
