@@ -162,7 +162,7 @@ test('indexProject follows inputs and collects the project index', async (t) => 
   assert.deepEqual(index.sections.map(({ level, title, starred, short }) => [level, title, starred, short]), [
     [2, 'Introduction to \\TeX', false, 'Intro'], [2, 'Unnumbered', true, undefined], [3, 'Two', false, undefined]
   ])
-  assert.deepEqual(index.floats, [{ kind: 'figure', caption: 'A \\emph{plot}', label: 'fig:plot', file: 'main.tex', line: 20 }])
+  assert.deepEqual(index.floats, [{ kind: 'figure', caption: 'A \\emph{plot}', label: 'fig:plot', file: 'main.tex', line: 20, order: 3 }])
   assert.deepEqual(index.graphics, [{ path: 'plot', file: 'main.tex', line: 21, resolved: 'figs/plot.pdf' }])
   assert.deepEqual(index.graphicsPaths, ['figs/'])
   assert.deepEqual(index.glossary.map(({ name, text, description }) => [name, text, description]), [
@@ -172,10 +172,10 @@ test('indexProject follows inputs and collects the project index', async (t) => 
   assert.deepEqual(index.missing.map(({ path, line }) => [path, line]), [['missing', 19], ['absent.bib', 24]])
   // The cyclic \\input in chapters/one.tex is not followed again.
   assert.deepEqual(index.includes, [
-    { file: 'main.tex', line: 16, target: 'chapters/one.tex' },
-    { file: 'main.tex', line: 17, target: 'chapters/two.tex' },
-    { file: 'main.tex', line: 18, target: 'parts/three.tex' },
-    { file: 'parts/three.tex', line: 1, target: 'parts/four.tex' }
+    { file: 'main.tex', line: 16, name: 'chapters/one', target: 'chapters/one.tex' },
+    { file: 'main.tex', line: 17, name: 'chapters/two', target: 'chapters/two.tex' },
+    { file: 'main.tex', line: 18, name: 'three', target: 'parts/three.tex' },
+    { file: 'parts/three.tex', line: 1, name: 'four', target: 'parts/four.tex' }
   ])
 })
 
@@ -267,15 +267,20 @@ test('complete.index serves a cached, trimmed index for a review session', async
   assert.deepEqual(payload.settings.citationFields, ['author', 'note'])
   assert.deepEqual(payload.paths, ['paper/fig.png', 'paper/main.tex', 'paper/refs.bib'])
   assert.equal(await handler({ key: 'k1' }), payload)
-  // After the short freshness window the index is reused while the indexed files are unchanged,
-  // and rebuilt when one of them changes.
+  // A client that names its version is told when nothing changed.
+  assert.match(payload.version, /^[0-9a-f]{32}$/)
+  assert.deepEqual(await handler({ key: 'k1', version: payload.version }), { unchanged: true, version: payload.version })
+  assert.equal(await handler({ key: 'k1', version: 'older' }), payload)
+  // The index is reused while the indexed files are unchanged, and rebuilt when one changes.
   const realNow = Date.now
   t.after(() => { Date.now = realNow })
   Date.now = () => realNow() + 5000
   assert.equal(await handler({ key: 'k1' }), payload)
   await writeFile(path.join(root, 'paper/main.tex'), '\\documentclass{article}\n\\label{two}\n')
   Date.now = () => realNow() + 10_000
-  assert.deepEqual((await handler({ key: 'k1' })).labels.map(({ name }) => name), ['two'])
+  const changed = await handler({ key: 'k1', version: payload.version })
+  assert.deepEqual(changed.labels.map(({ name }) => name), ['two'])
+  assert.notEqual(changed.version, payload.version)
   // A missing input that appears is noticed before the periodic rescan, through its folder.
   await writeFile(path.join(root, 'paper/main.tex'), '\\documentclass{article}\n\\label{two}\n\\input{chap}\n')
   Date.now = () => realNow() + 15_000
@@ -596,6 +601,81 @@ test('floats match the list of figures by their short caption', async (t) => {
   assert.deepEqual(index.floats.map(({ caption, long, number }) => [caption, long, number]), [
     ['Short', 'A much longer caption', '1'], ['Second', undefined, '2']
   ])
+})
+
+test('cleanTex keeps text after unclosed or escaped verbatim commands', () => {
+  assert.equal(cleanTex('\\verb|a%b| c \\verb+d % e'), ' '.repeat(10) + ' c \\verb+d ')
+  assert.equal(cleanTex('\\verb%x'), '\\verb')
+  assert.equal(cleanTex('a\\\\verb|b|'), 'a\\\\verb|b|')
+  assert.equal(cleanTex('\\begin{comment}x\\end{comment}y\\begin{verbatim} % z\n\\end{verbatim*}\n\\end{verbatim}w'),
+    '\\begin{comment}\\end{comment}y\\begin{verbatim}\n\n\\end{verbatim}w')
+})
+
+test('hostile lines are indexed in linear time', async (t) => {
+  const size = 200 * 1024
+  const repeat = (unit) => unit.repeat(Math.ceil(size / unit.length))
+  const nested = (unit) => unit.repeat(size / 2 / unit.length) + '}'.repeat(size / 2 / unit.length)
+  let verbs = ''
+  for (let code = 0x3000; verbs.length < size; code += 1) verbs += '\\verb' + String.fromCharCode(code)
+  const cases = {
+    comments: repeat('\\begin{comment}\\end{comment}'), verbs, unclosed: repeat('\\verb|x|\\verb+'), labels: repeat('\\label{a}'),
+    sections: nested('\\section{'), captions: '\\begin{figure}' + nested('\\caption{'), packages: nested('\\usepackage{'), glossary: nested('\\newglossaryentry{a}{')
+  }
+  const root = await project(t, Object.fromEntries(Object.entries(cases).map(([name, text]) => [name + '.tex', text])))
+  for (const name of Object.keys(cases)) {
+    const started = performance.now()
+    await indexProject({ root, rootFile: name + '.tex' })
+    const elapsed = performance.now() - started
+    if (process.env.INDEX_TIMING) console.log(name, Math.round(elapsed), 'ms')
+    assert.ok(elapsed < 2000, `${name} took ${Math.round(elapsed)} ms`)
+  }
+})
+
+test('a heading missing from the build does not take the next number', async (t) => {
+  const toc = (number, title) => `\\@writefile{toc}{\\contentsline {section}{\\numberline {${number}}${title}}{1}}`
+  const root = await project(t, {
+    'main.tex': '\\section{New \\emph{unbuilt} one}\n\\section{Intro}\n\\section{Other}\n\\section{Renamed}\\label{sec:r}\n' +
+      '\\section{A}\n\\begin{equation}\\label{eq}\\end{equation}\n\\section{\\Name{} results}\n',
+    'main.aux': ['\\newlabel{sec:r}{{2}{1}}', '\\newlabel{eq}{{7}{1}}', toc(1, 'Intro'), toc(2, 'Old name'), toc(3, 'A'), toc(4, 'Ada results')].join('\n')
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(index.sections.map(({ number }) => number), [undefined, '1', undefined, '2', '3', '4'])
+  assert.deepEqual(index.sections.map(({ label }) => label), [undefined, undefined, undefined, 'sec:r', undefined, undefined])
+})
+
+test('subfigures do not label the figure, and environment definitions add no floats', async (t) => {
+  const root = await project(t, {
+    'main.tex': ['\\newenvironment{wide}[1][x]{\\begin{figure}\\label{t}}{\\end{figure}}',
+      '\\NewDocumentEnvironment{tall}{m}{\\begin{table}}{\\end{table}}',
+      '\\begin{figure}\\begin{subfigure}{1cm}\\caption{L}\\label{fig:a}\\end{subfigure}\\caption{Whole}\\label{fig:whole}\\end{figure}',
+      '\\begin{figure}\\caption{Top}\\label{fig:top}\\begin{subfigure}{1cm}\\caption{R}\\label{fig:b}\\end{subfigure}\\end{figure}',
+      '\\begin{figure}\\subfloat[S\\label{fig:c}]{}\\caption{Old}\\label{fig:old}\\end{figure}'].join('\n'),
+    'main.aux': '\\newlabel{fig:a}{{1a}{1}}\\newlabel{fig:whole}{{1}{1}}\\newlabel{fig:old}{{3}{1}}'
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(index.floats.map(({ caption, label, number }) => [caption, label, number]), [
+    ['Whole', 'fig:whole', '1'], ['Top', 'fig:top', undefined], ['Old', 'fig:old', '3']
+  ])
+  assert.deepEqual(index.environments.map(({ name }) => name), ['wide', 'tall'])
+})
+
+test('a subfile opened alone has the preamble of its main document', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\documentclass{book}\n\\usepackage{siunitx}\n\\newcommand{\\vect}[1]{#1}\n\\addbibresource{\\subfix{refs.bib}}\n' +
+      '\\graphicspath{{figs/}}\n\\input{defs}\n\\begin{document}\n\\newcommand{\\late}{}\\section{Main}\n\\subfile{ch/one}\n\\end{document}',
+    'defs.tex': '\\newcommand{\\R}{}', 'refs.bib': '@misc{k,}', 'figs/p.png': '',
+    'ch/one.tex': '\\documentclass[../main]{subfiles}\n\\begin{document}\n\\section{One}\\includegraphics{p}\n\\end{document}'
+  })
+  const index = await indexProject({ root, rootFile: 'ch/one.tex' })
+  assert.deepEqual(index.macros.map(({ name }) => name), ['vect', 'R'])
+  assert.deepEqual(index.packages.map(({ name }) => name), ['siunitx'])
+  assert.equal(index.documentClass.name, 'book')
+  assert.deepEqual(index.bib.map(({ key }) => key), ['k'])
+  assert.deepEqual(index.sections.map(({ title }) => title), ['One'])
+  assert.equal(index.graphics[0].resolved, 'figs/p.png')
+  assert.deepEqual(index.files.slice(0, 2), [{ path: 'ch/one.tex', kind: 'tex' }, { path: 'main.tex', kind: 'preamble' }])
+  // From the main document, the subfile adds nothing twice.
+  assert.deepEqual((await indexProject({ root, rootFile: 'main.tex' })).sections.map(({ title }) => title), ['Main', 'One'])
 })
 
 test('oversized inputs are reported as missing', async (t) => {

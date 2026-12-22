@@ -6,7 +6,8 @@ import { test } from 'node:test'
 import { indexProject } from '../worker/project-index.mjs'
 import { buildOutline, currentItem } from '../worker/navigation/outline.mjs'
 import { findDefinition } from '../worker/navigation/definition.mjs'
-import { indexSession, registerNavigation, validRelative } from '../worker/navigation/register.mjs'
+import { indexSession, validRelative } from '../worker/index/session-index.mjs'
+import { registerNavigation } from '../worker/navigation/register.mjs'
 
 async function project(t, files) {
   const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-nav-')))
@@ -261,4 +262,54 @@ test('the cache survives missing bibliographies and future mtimes', async (t) =>
   const session = { workspace: { path: root }, root: 'main.tex', latest: null, signal: undefined }
   const first = await indexSession(session)
   assert.equal(await indexSession(session), first)
+})
+
+test('definitions follow \\graphicspath from any file and the extra search folders', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\input{preamble}\\input{common}\\includegraphics{plot}\\includegraphics{logo}',
+    'preamble.tex': '\\graphicspath{{figs/}}', 'figs/plot.png': '', 'shared/deep/logo.png': '',
+    'shared/deep/common.tex': '\\section{Common}\\label{sec:common}'
+  })
+  const session = { workspace: { path: root }, root: 'main.tex', latest: null, settings: { buildSearchPaths: 'shared//' } }
+  const index = await indexSession(session)
+  const find = (kind, name) => findDefinition(index, { kind, name, file: 'main.tex' }, { root, rootFile: 'main.tex' })
+  assert.deepEqual(await find('graphics', 'plot'), { file: path.join('figs', 'plot.png'), line: 1 })
+  assert.deepEqual(await find('graphics', 'logo'), { file: 'shared/deep/logo.png', line: 1 })
+  assert.deepEqual(await find('input', 'common'), { file: 'shared/deep/common.tex', line: 1 })
+  assert.deepEqual(await find('ref', 'sec:common'), { file: 'shared/deep/common.tex', line: 1 })
+})
+
+test('files in a search folder outside the worktree are indexed but not opened', async (t) => {
+  const outside = await project(t, { 'refs.bib': '@misc{far, title={x}}', 'far.tex': '\\label{far}' })
+  const root = await project(t, { 'main.tex': '\\input{far}\\input{../secret}\\bibliography{refs}' })
+  const session = { workspace: { path: root }, root: 'main.tex', latest: null, settings: { buildSearchPaths: outside }, touch() {} }
+  const handlers = {}
+  registerNavigation({ panels: { handle: (name, handler) => { handlers[name] = handler } } }, {
+    sessions: new Map([['k', Promise.resolve({ session })]]), openSource: () => assert.fail('must not open')
+  })
+  const target = await handlers['outline.definition']({ key: 'k', kind: 'cite', name: 'far' })
+  assert.deepEqual(target, { file: path.join(outside, 'refs.bib'), line: 1 })
+  await assert.rejects(handlers['outline.open']({ key: 'k', ...target }), /outside the worktree, in .*refs\.bib, line 1/)
+  assert.deepEqual((await indexSession(session)).missing.map(({ path: name }) => name), ['../secret'])
+})
+
+test('two inputs on one line keep their own order in the outline', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\section{M}\\input{a}\\input{b}\\section{N}',
+    'a.tex': '\\section{A one}\n\n\\section{A two}', 'b.tex': '\n\\section{B one}\n\n\\section{B two}'
+  })
+  const index = await indexProject({ root, rootFile: 'main.tex' })
+  assert.deepEqual(buildOutline(index).map(({ title }) => title), ['M', 'A one', 'A two', 'B one', 'B two', 'N'])
+})
+
+test('unsaved text equal to the saved file shares its index, and callers at once share one build', async (t) => {
+  const root = await project(t, { 'main.tex': '\\section{A}\r\n', 'refs.bib': '' })
+  const session = { workspace: { path: root }, root: 'main.tex', latest: null }
+  const [one, two] = await Promise.all([indexSession(session), indexSession(session, { file: 'main.tex', text: '\\section{A}\n' })])
+  assert.equal(one, two)
+  await age(root, 'main.tex', '.')
+  const saved = await indexSession(session)
+  await indexSession(session, { file: 'main.tex', text: '\\section{B}\n' })
+  assert.equal(await indexSession(session), saved, 'an unsaved buffer does not evict the index of the saved files')
+  assert.notEqual(await indexSession(session, { settings: { indexBibMaxSizeKb: 1 } }), saved)
 })

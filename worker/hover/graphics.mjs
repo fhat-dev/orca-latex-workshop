@@ -2,8 +2,8 @@
 // EPS figures are described (name, size, page size) because nothing in the worker rasterises them.
 import { open, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { maskComments, skipGroup } from '../../editor/features/latex-scan.js'
-import { readSource, resolveInside } from './source.mjs'
+import { indexSession } from '../index/session-index.mjs'
+import { resolveInside } from './source.mjs'
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 const CACHE_CHARS = 12 * 1024 * 1024
@@ -12,21 +12,6 @@ const cache = new Map()
 let cachedChars = 0
 const EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.eps', '.svg', '.gif', '.webp', '.PDF', '.PNG', '.JPG', '.JPEG']
 const TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
-
-// Folders from \graphicspath{{a/}{b/}}.
-export function graphicsPaths(source) {
-  const text = maskComments(source)
-  const folders = []
-  for (const match of text.matchAll(/\\graphicspath\s*\{/g)) {
-    const open = match.index + match[0].length - 1
-    const end = skipGroup(text, open)
-    if (end < 0) continue
-    for (const folder of text.slice(open + 1, end - 1).matchAll(/\{([^{}]*)\}/g)) {
-      if (folder[1].trim()) folders.push(folder[1].trim())
-    }
-  }
-  return folders
-}
 
 // Worktree-relative candidates for a graphics name, in TeX's search order.
 export function graphicCandidates(name, { rootDir, sourceDir, folders }) {
@@ -69,11 +54,11 @@ export async function previewGraphic(session, { name, sourceFile, text }) {
   const root = session.workspace.path
   const rootDir = path.dirname(session.root)
   const sourceDir = typeof sourceFile === 'string' ? path.dirname(sourceFile) : undefined
-  const sources = [await readSource(root, session.root)]
-  if (sourceFile && sourceFile !== session.root) sources.push(text ?? await readSource(root, sourceFile))
-  else if (text !== null && text !== undefined) sources[0] = text
-  const folders = sources.filter((source) => typeof source === 'string').flatMap(graphicsPaths)
-  for (const candidate of graphicCandidates(name, { rootDir, sourceDir, folders })) {
+  const index = await indexSession(session, { file: sourceFile, text })
+  const candidates = graphicCandidates(name, { rootDir, sourceDir, folders: index.graphicsPaths })
+  // Last, what the index found through the extra search folders.
+  const indexed = index.graphics.find((graphic) => graphic.path === name && graphic.resolved)
+  for (const candidate of indexed ? [...candidates, indexed.resolved] : candidates) {
     const file = await resolveInside(root, candidate)
     if (!file) continue
     const relative = path.relative(root, file.path).split(path.sep).join('/')

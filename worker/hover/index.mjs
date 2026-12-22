@@ -4,33 +4,13 @@
 //   hover.graphics { key, path, sourceFile?, text? }   → image preview
 // Each returns null when its setting is off, so the editor shows no tooltip.
 import path from 'node:path'
-import { indexProject } from '../project-index.mjs'
+import { indexSession } from '../index/session-index.mjs'
 import { findMath, maskComments, prepareMath } from '../../editor/features/latex-scan.js'
 import { previewGraphic } from './graphics.mjs'
 import { readSource } from './source.mjs'
 
-const INDEX_TTL_MS = 2000
 const CONTEXT_LINES = 2
 const MAX_CONTEXT_LINES = 12
-const indexes = new WeakMap()
-
-function auxFileOf(session) {
-  const pdf = session.latest?.pdf
-  return typeof pdf === 'string' ? pdf.replace(/\.pdf$/i, '.aux') : undefined
-}
-
-// One index per session, reused for INDEX_TTL_MS so a burst of hovers reads the project once.
-export function projectIndex(session) {
-  const cached = indexes.get(session)
-  const auxFile = auxFileOf(session)
-  if (cached && cached.expires > Date.now() && cached.auxFile === auxFile) return cached.index
-  const index = indexProject({ root: session.workspace.path, rootFile: session.root, signal: session.signal, auxFile })
-  indexes.set(session, { index, auxFile, expires: Date.now() + INDEX_TTL_MS })
-  index.catch(() => {
-    if (indexes.get(session)?.index === index) indexes.delete(session)
-  })
-  return index
-}
 
 const enabled = (session, key) => session.settings?.[key] !== false
 const sameFile = (a, b) => typeof a === 'string' && typeof b === 'string' &&
@@ -62,7 +42,7 @@ export async function referenceHover(session, { label, sourceFile, text: buffer 
   if (!enabled(session, 'hoverReference')) return null
   const name = text(label, 500)?.trim()
   if (!name) return null
-  const index = await projectIndex(session)
+  const index = await indexSession(session)
   // Labels in the open file come from its unsaved text, so new ones resolve before a save.
   const current = text(buffer, 8 * 1024 * 1024)
   let hit = null
@@ -98,7 +78,7 @@ export async function citationHover(session, { keys }) {
   if (!Array.isArray(keys)) return null
   const wanted = keys.filter((key) => typeof key === 'string' && key && key.length <= 500).slice(0, 8)
   if (!wanted.length) return null
-  const index = await projectIndex(session)
+  const index = await indexSession(session)
   return {
     bibFiles: index.files.filter(({ kind }) => kind === 'bib').length,
     entries: wanted.map((key) => {
