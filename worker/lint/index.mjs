@@ -1,6 +1,7 @@
 // Lint for the main preview's builds. The linters that read source files start with the
 // build, on the saved files in the worktree; the ones that read build output run once the
 // build has finished. Lint never fails a build: each linter's problems become notes.
+import { indexOptions } from '../index/session-index.mjs'
 import { indexProject } from '../project-index.mjs'
 import { runCheckcites } from './checkcites.mjs'
 import { runChktex } from './chktex.mjs'
@@ -83,7 +84,7 @@ export function startLint(session) {
     signal: controller.signal
   }
   let index
-  const projectIndex = () => (index ??= indexProject({ root: context.workspace, rootFile: context.rootFile, signal: context.signal }))
+  const projectIndex = () => (index ??= indexOptions(session).then((options) => indexProject({ ...options, signal: context.signal })))
   const sources = Promise.all([
     enabled.chktex && safely('ChkTeX', () => runChktex({ ...context, args: settings.lintChktexArgs ?? '' })),
     enabled.labels && safely('The label check', async () => duplicateLabels(await projectIndex())),

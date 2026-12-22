@@ -325,7 +325,7 @@
       {
         "key": "formatTexOnSave",
         "title": "Format .tex files on save",
-        "description": "Fixes to apply when you save a .tex file in Orca's editor, separated by commas: quotes (\"text\" to ``text''), inline-math ($x$ to \\(x\\)), display-math ($$x$$ to \\[x\\]) and tex-fmt (run tex-fmt when installed). Comments, verbatim text and labels are left alone.",
+        "description": "Fixes to apply when you save a .tex file in LaTeX Review or Orca's editor, separated by commas: quotes (\"text\" to ``text''), inline-math ($x$ to \\(x\\)), display-math ($$x$$ to \\[x\\]) and tex-fmt (run tex-fmt when installed). Only running text is changed: code, options, pictures, tables and unknown commands or environments are left alone, and so is anything unclear.",
         "type": "string",
         "default": "",
         "placeholder": "quotes, inline-math, display-math, tex-fmt",

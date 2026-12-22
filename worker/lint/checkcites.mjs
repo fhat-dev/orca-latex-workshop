@@ -34,7 +34,7 @@ export async function findCitations(workspace, index, keys) {
   const found = new Map()
   for (const { path: file, kind } of index.files) {
     if (kind !== 'tex' || found.size === wanted.size) continue
-    const text = stripTex(await readFile(path.join(workspace, file), 'utf8').catch(() => ''))
+    const text = stripTex(await readFile(path.resolve(workspace, file), 'utf8').catch(() => ''))
     const lineAt = lineLocator(text)
     for (const match of text.matchAll(CITE)) {
       for (const key of match[1].split(',').map((item) => item.trim())) {
