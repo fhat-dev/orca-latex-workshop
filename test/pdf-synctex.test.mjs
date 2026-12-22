@@ -467,7 +467,17 @@ test('the browser follows Show in PDF targets only when it can show them', async
   await follow({ pdfSync: { target: target('t5', 'r2'), indicator: true } }, view.current)
   assert.equal(view.calls[0][0], 'reveal')
 
-  // A selection holds the new revision back: say so once, then drop it when stale.
+  // A selection holds the new revision back: the message goes once it is cleared and followed.
+  messages.length = 0
+  view = page('r2', { selecting: true })
+  await follow({ pdfSync: { target: target('selected', 'r3') } }, view.current)
+  view = page('r3')
+  await follow({ pdfSync: { target: target('selected', 'r3') } }, view.current, { settled: (text) => settled.push(text) })
+  assert.equal(view.calls[0]?.[0], 'reveal')
+  assert.equal(settled.at(-1), messages[0])
+  assert.match(messages[0], /Clear the PDF selection/)
+
+  // Never cleared: say so once, then drop it when stale.
   messages.length = 0
   view = page('r2', { selecting: true })
   await follow({ pdfSync: { target: target('t6', 'r3'), indicator: true } }, view.current)
