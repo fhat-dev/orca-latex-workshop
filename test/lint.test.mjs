@@ -308,7 +308,7 @@ test('lint fixes go to the diagnosis tab with the warnings and ask for edits', a
   assert.equal((await fixLint(session, { buildNumber: 1 }, agents)).outcome, 'pick')
   assert.equal((await fixLint(session, { buildNumber: 1, agent: 'claude' }, agents)).outcome, 'started')
   assert.equal(starts[0].title, 'LaTeX diagnosis · main.tex')
-  assert.match(starts[0].prompt, /^Fix the lint warnings for the LaTeX document main\.tex/)
+  assert.match(starts[0].prompt, /^Fix the lint warnings for the LaTeX document "main\.tex"/)
   assert.match(starts[0].prompt, /Edit the saved source files/)
   const [input] = await readdir(path.join(cache, 'diagnoses'))
   assert.ok(starts[0].prompt.includes(input))

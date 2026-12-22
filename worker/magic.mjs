@@ -13,9 +13,12 @@ export const BIB_PROGRAMS = ['bibtex', 'bibtex8', 'bibtexu', 'upbibtex', 'pbibte
 
 // Option names, without leading dashes or a value. TeX options are allowed by name, because
 // some engines' options run programs (XeTeX's -output-driver, LuaTeX's --lua).
+// Their values are checked too: latexmk and XeTeX put them into shell commands.
+const SAFE_VALUE = /^[\w.,:+-]+$/
+const VALUE_OPTIONS = new Set(['kpathsea-debug', 'output-comment', 'papersize', 'jobname', 'src-specials'])
 const SAFE_TEX = new Set([
   'halt-on-error', '8bit', 'etex', 'src-specials', 'kpathsea-debug', 'enc', 'mltex', 'output-comment',
-  'parse-first-line', 'no-parse-first-line', 'draftmode', 'nosocket', 'safer', 'utc', 'papersize', 'jobname'
+  'parse-first-line', 'no-parse-first-line', 'nosocket', 'safer', 'utc', 'papersize', 'jobname'
 ])
 // BIB options are allowed by exact name per program, with whether they take a value. Biber's
 // option parser also accepts underscore spellings, unlisted short flags and abbreviations
@@ -121,6 +124,11 @@ export function parseMagic(text) {
   let jobname = null
   const texOptions = []
   for (const arg of tex.kept) {
+    const equals = arg.indexOf('=')
+    if (equals >= 0 && !(VALUE_OPTIONS.has(optionName(arg)) && SAFE_VALUE.test(arg.slice(equals + 1)))) {
+      tex.dropped.push(arg)
+      continue
+    }
     const match = /^--?jobname=(.+)$/.exec(arg)
     // A jobname starting with a dash would read as an option to BibTeX and Biber.
     if (match && /^[\w.+][\w.+-]*$/.test(match[1])) jobname = match[1]
@@ -136,6 +144,7 @@ export function parseMagic(text) {
   if (bibArgs.length && !bibProgram) warnings.push('Ignored % !BIB options: add a % !BIB program comment to use them.')
   const bib = bibProgram ? filterBibOptions(bibArgs, bibProgram) : { kept: [], dropped: [] }
   const reason = (arg) => SHELL.test(arg) ? 'Workshop keeps shell escape off.'
+    : arg.startsWith('-') && SAFE_TEX.has(optionName(arg)) ? 'its value is not one Workshop passes.'
     : WORKSHOP_SETS.test(arg) ? 'Workshop sets it.' : arg.startsWith('-') ? 'Workshop does not pass it.' : 'it is not an option or its value.'
   for (const arg of tex.dropped) warnings.push(`Ignored ${arg} from % !TEX options: ${reason(arg)}`)
   for (const arg of bib.dropped) warnings.push(`Ignored ${arg} from % !BIB options: ${reason(arg)}`)

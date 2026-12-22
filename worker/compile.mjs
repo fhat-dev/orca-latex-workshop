@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { killTree } from './build-control.mjs'
 import { latexmkRcArgs } from './latexmkrc.mjs'
 import { bibIssues } from './log/biblog.mjs'
@@ -12,6 +13,15 @@ import { findRequirements } from './requirements.mjs'
 const STEP_TIMEOUT_MS = 180_000
 const MAX_ENGINE_RUNS = 4
 const LOG_TAIL_BYTES = 12 * 1024
+const LATEXMK_GUARD = fileURLToPath(new URL('./latexmk-guard.pl', import.meta.url))
+
+/**
+ * Whether a main document's path is safe to hand to TeX tools. latexmk and XeTeX both build shell
+ * commands from the file name, even with shell escape off, and a leading dash or & is an option.
+ */
+export function isSafeRoot(relative) {
+  return !/[\x00-\x1f\x7f]/.test(relative) && !/^[-&|]|[`"$\\]/.test(path.basename(relative))
+}
 
 export function run(command, args, { cwd, env, signal }) {
   return new Promise((resolve) => {
@@ -197,15 +207,21 @@ async function compileOnce(options, format) {
     // -g: the plugin builds only when something changed, but latexmk cannot see every change
     // (a file switching to its unsaved copy in the overlay folder looks unchanged to it).
     const rc = latexmkRcArgs({ dir, trustProjectRc: Boolean(options.trustProjectLatexmkrc) })
-    const args = [...rc, flag, '-f', '-g', ...common.filter((arg) => !arg.startsWith('-output-directory'))]
+    const args = [...rc, '-r', LATEXMK_GUARD, flag, '-f', '-g', ...common.filter((arg) => !arg.startsWith('-output-directory'))]
     args.push(...engineOptions.map((option) => `-latexoption=${option}`))
     // latexmk runs this command line for pdfLaTeX, with its own options (%O) and the file (%S).
     if (format) args.push(`-pdflatex="${engineCommand}" -fmt=${format.name} %O %S`)
     if (outDir !== dir) args.push(`-outdir=${outDir}`)
     args.push(fileArg)
     const result = await run(options.tools.latexmk, args, { cwd: dir, env, signal: options.signal })
+    // A latexmk whose internals the guard does not know must not run unguarded.
+    if (result.code !== 0 && result.output.includes('WORKSHOP-GUARD-UNSUPPORTED')) {
+      return compileOnce({ ...options, useLatexmk: false }, format)
+    }
+    const refused = /^WORKSHOP-REFUSED-NAME (.*)$/m.exec(result.output)
     steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut })
-    if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
+    if (refused) toolError = `The document uses a file name that could run a command, so the build was stopped: ${refused[1].slice(0, 200)}`
+    else if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
   } else {
     if (outDir !== dir) await prepareChapterDirs(dir, outDir, options.projectRoot ?? dir)
     let runs = 0
@@ -236,7 +252,7 @@ async function compileOnce(options, format) {
         const bibBase = base.startsWith('-') ? './' + base : base
         if (await exists(bcf)) {
           bibTool = 'biber'
-          bibArgs = [`--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase]
+          bibArgs = ['--noconf', `--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase]
         } else if (/\\bibdata\{/.test(aux)) {
           bibTool = 'bibtex'
           bibArgs = [bibBase]
@@ -244,7 +260,7 @@ async function compileOnce(options, format) {
         // A % !BIB program comment picks the tool; % !BIB options come before Workshop's own.
         if (bibTool && options.bib?.program) {
           bibTool = options.bib.program
-          bibArgs = bibTool === 'biber' ? [`--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase] : [bibBase]
+          bibArgs = bibTool === 'biber' ? ['--noconf', `--input-directory=${dir}`, `--output-directory=${outDir}`, bibBase] : [bibBase]
         }
         if (bibTool && options.bib?.args) bibArgs = [...options.bib.args, ...bibArgs]
         if (bibTool) {
