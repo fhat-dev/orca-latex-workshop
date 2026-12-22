@@ -113,8 +113,22 @@ export function argumentAt(text, pos) {
   let lineEnd = text.indexOf('\n', pos)
   if (lineEnd < 0) lineEnd = text.length
   const line = maskComments(text.slice(lineStart, lineEnd))
+  // In \hyperref[label]{text} the label is the optional argument, and the text may hold braces.
+  for (const match of line.matchAll(/\\hyperref\s*\[([^\]]*)\]/g)) {
+    const from = lineStart + match.index
+    const labelTo = from + match[0].length
+    const textEnd = skipGroup(line, skipSpace(line, match.index + match[0].length))
+    const to = textEnd < 0 ? labelTo : lineStart + textEnd
+    if (pos < from || pos > to || backslashesBefore(line, match.index) % 2) continue
+    const text = match[1].trim()
+    const itemFrom = labelTo - 1 - match[1].trimStart().length
+    const items = text ? [{ text, from: itemFrom, to: itemFrom + text.length }] : []
+    const item = items.find((entry) => pos >= entry.from && pos <= entry.to)
+    return { command: 'hyperref', argument: match[1], from, to, items, item }
+  }
   const pattern = /\\([A-Za-z]+)\*?((?:\s*\[[^\]]*\])*)\s*\{([^{}]*)\}/g
   for (const match of line.matchAll(pattern)) {
+    if (match[1] === 'hyperref') continue
     const from = lineStart + match.index
     const to = from + match[0].length
     if (pos < from || pos > to) continue
@@ -124,7 +138,8 @@ export function argumentAt(text, pos) {
     let offset = open + 1
     for (const part of match[3].split(',')) {
       const trimmed = part.trim()
-      if (trimmed) {
+      // \nocite{*} means every entry; `*` is not a key.
+      if (trimmed && !(match[1] === 'nocite' && trimmed === '*')) {
         const itemFrom = offset + part.indexOf(trimmed)
         items.push({ text: trimmed, from: itemFrom, to: itemFrom + trimmed.length })
       }
@@ -230,7 +245,7 @@ export function prepareMath(tex, { label, number } = {}) {
 
 // Commands whose argument is a label, a citation key or a graphics file.
 export const REFERENCE_COMMANDS = /^(?:ref|eqref|pageref|autoref|Autoref|vref|Vref|vpageref|cref|Cref|cpageref|Cpageref|crefrange|Crefrange|labelcref|labelcpageref|nameref|Nameref|namecref|nameCref|lcnamecref|subref|hyperref)$/
-export const CITATION_COMMANDS = /^(?:[a-zA-Z]*cite[a-zA-Z]*|bibentry|fullcite|footfullcite|nocite)$/
+export const CITATION_COMMANDS = /^(?!(?:set)?citestyle$|citereset$)(?:[a-zA-Z]*cite[a-zA-Z]*|bibentry|fullcite|footfullcite|nocite)$/
 export const GRAPHICS_COMMANDS = /^(?:includegraphics|includesvg)$/
 
 // Readable text from a BibTeX field value: braces, common accents and a few commands removed.
