@@ -5,6 +5,7 @@
 import { EditorView, hoverTooltip } from '../vendor/codemirror.mjs'
 import { colorSwatchExtension } from './colors.js'
 import { argumentAt, CITATION_COMMANDS, cleanTeX, GRAPHICS_COMMANDS, REFERENCE_COMMANDS } from './latex-scan.js'
+import { withText } from './request-text.js'
 
 const MAX_ITEMS = 4
 
@@ -21,7 +22,8 @@ function size(bytes) {
 
 function locationButton(view, options, file, line) {
   const label = `${file}:${line}`
-  if (!/\.tex$/i.test(file)) return element('code', 'cm-latex-hover-location', label)
+  // Only TeX files in the worktree open; a search folder may be outside it.
+  if (!/\.tex$/i.test(file) || /^(?:[/\\]|[A-Za-z]:)/.test(file)) return element('code', 'cm-latex-hover-location', label)
   const button = element('button', 'cm-latex-hover-location', label)
   button.type = 'button'
   button.title = `Go to ${file}, line ${line}`
@@ -37,12 +39,15 @@ function locationButton(view, options, file, line) {
   return button
 }
 
-function referenceSection(view, options, result) {
+const SAVED_ONLY = 'This file is too large to look in unsaved changes, so its saved text was used.'
+
+function referenceSection(view, options, result, saved) {
   const section = element('section', 'cm-latex-hover-section')
   const heading = element('div', 'cm-latex-hover-heading')
   heading.append(element('strong', '', result.label))
   if (!result.found) {
     section.append(heading, element('div', 'cm-latex-hover-muted', `No \\label{${result.label}} found in this document.`))
+    if (saved) section.append(element('div', 'cm-latex-hover-muted', SAVED_ONLY))
     return section
   }
   if (result.number) heading.append(element('span', 'cm-latex-hover-number', result.number))
@@ -83,10 +88,11 @@ function citationSection(entry) {
   return section
 }
 
-function graphicsSection(result) {
+function graphicsSection(result, saved) {
   const section = element('section', 'cm-latex-hover-section')
   if (!result.found) {
     section.append(element('div', 'cm-latex-hover-muted', `No graphics file found for “${result.name}”.`))
+    if (saved) section.append(element('div', 'cm-latex-hover-muted', SAVED_ONLY))
     return section
   }
   if (result.url) {
@@ -114,7 +120,8 @@ async function request(name, input) {
 export function hoverTarget(lineText, offset) {
   const argument = argumentAt(lineText, offset)
   if (!argument) return null
-  const values = argument.item ? [argument.item] : argument.items.slice(0, MAX_ITEMS)
+  // \nocite{*} names every entry, not one called `*`.
+  const values = (argument.item ? [argument.item] : argument.items.slice(0, MAX_ITEMS)).filter(({ text }) => text !== '*')
   if (!values.length) return null
   const range = argument.item ?? argument
   const target = { from: range.from, to: range.to, values: values.map(({ text }) => text) }
@@ -132,15 +139,20 @@ async function content(view, options, target) {
   const sourceFile = options.file() ?? null
   const text = view.state.doc.toString()
   if (target.kind === 'ref') {
-    const results = await Promise.all(target.values.map((label) => request('hover.ref', { key, label, sourceFile, text })))
-    return results.some(Boolean) ? results.filter(Boolean).map((result) => referenceSection(view, options, result)) : null
+    const sections = await Promise.all(target.values.map(async (label) => {
+      const input = withText({ key, label, sourceFile }, text)
+      const result = await request('hover.ref', input)
+      return result && referenceSection(view, options, result, input.text === null)
+    }))
+    return sections.filter(Boolean)
   }
   if (target.kind === 'cite') {
     const result = await request('hover.cite', { key, keys: target.values })
     return result ? result.entries.map(citationSection) : null
   }
-  const result = await request('hover.graphics', { key, path: target.values[0], sourceFile, text })
-  return result ? [graphicsSection(result)] : null
+  const input = withText({ key, path: target.values[0], sourceFile }, text)
+  const result = await request('hover.graphics', input)
+  return result ? [graphicsSection(result, input.text === null)] : null
 }
 
 const theme = EditorView.baseTheme({

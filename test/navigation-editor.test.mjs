@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { expandRange, foldRanges, tokenAt } from '../editor/features/navigation-structure.js'
+import { withText } from '../editor/features/request-text.js'
 
 const DOC = String.raw`\documentclass{article}
 \begin{document}
@@ -114,4 +115,37 @@ y
 \verb|\begin{itemize}|
 z`
   assert.deepEqual(Object.fromEntries(foldRanges(text)), { 1: 2, 3: 4 })
+})
+
+test('a heading inside an environment folds and expands only to its \\end', () => {
+  const text = '\\begin{appendices}\n\\section{A}\nx\n\\end{appendices}\nafter\n\\section{B}\ny'
+  assert.deepEqual(Object.fromEntries(foldRanges(text)), { 1: 3, 2: 3, 6: 7 })
+  const at = text.indexOf('x')
+  assert.equal(text.slice(...expandRange(text, at, at + 1)), '\\section{A}\nx')
+})
+
+test('hyperref, ranges, includeonly and citation-like commands', () => {
+  const line = String.raw`\hyperref[sec:a]{the intro, \cite{k}} \crefrange{a}{b} \includeonly{ch1,ch2} \nocite{*} \setcitestyle{square} \hyperref{u}{c}{n}{t}`
+  const at = (text, offset = 0) => tokenAt(line, line.indexOf(text) + offset)
+  const link = { kind: 'ref', name: 'sec:a', command: 'hyperref' }
+  assert.deepEqual(at('\\hyperref', 2), link)
+  assert.deepEqual(at('sec:a', 1), link)
+  assert.deepEqual(at('the intro', 1), link)
+  assert.deepEqual(at('{k}', 1), { kind: 'cite', name: 'k', command: 'cite' })
+  assert.deepEqual(at('{b}', 1), { kind: 'ref', name: 'b', command: 'crefrange' })
+  assert.deepEqual(at('ch2', 1), { kind: 'input', name: 'ch2', command: 'includeonly' })
+  assert.equal(at('{*}', 1), null)
+  assert.equal(at('square', 1), null)
+  assert.equal(at('{u}', 1), null)
+})
+
+test('a request leaves the text out when the whole message would be too large', () => {
+  const bytes = (message) => new TextEncoder().encode(JSON.stringify(message)).length
+  assert.deepEqual(withText({ key: 'k' }, 'short'), { key: 'k', text: 'short' })
+  // Under the limit in characters, over it once encoded or escaped.
+  for (const text of ['x'.repeat(70_000), 'é'.repeat(35_000), '\\"'.repeat(20_000), '\n'.repeat(35_000)]) {
+    assert.deepEqual(withText({ key: 'k' }, text), { key: 'k', text: null })
+  }
+  const large = withText({ key: 'k' }, 'x'.repeat(59_000))
+  assert.ok(large.text && bytes(large) < 65_536)
 })

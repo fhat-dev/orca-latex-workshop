@@ -25,6 +25,12 @@ async function resolveFile(worktree, bases, name, extensions) {
   return null
 }
 
+/** What the index found for the same argument, for files only the extra search folders have. */
+function indexedFile(index, { kind, name }) {
+  if (kind === 'graphics') return index.graphics.find((item) => item.path === name.trim() && item.resolved)?.resolved
+  return index.includes.find((item) => item.name === name.trim())?.target
+}
+
 /**
  * @param {object} index  ProjectIndex
  * @param {{ kind: 'ref'|'cite'|'input'|'graphics'|'macro', name: string, file?: string, dir?: string }} token
@@ -57,7 +63,8 @@ export async function findDefinition(index, token, { root, rootFile }) {
     if (typeof token.dir === 'string' && token.dir) {
       for (const base of [...bases]) bases.unshift(path.resolve(base, token.dir))
     }
-    const file = await resolveFile(root, bases, name, EXTENSIONS[kind])
+    if (kind === 'graphics') bases.splice(1, 0, ...index.graphicsPaths.map((folder) => path.resolve(bases[0], folder)))
+    const file = await resolveFile(root, bases, name, EXTENSIONS[kind]) ?? indexedFile(index, token)
     return file ? { file, line: 1 } : null
   }
   return null

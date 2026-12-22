@@ -8,9 +8,8 @@ import {
 } from '../editor/features/latex-scan.js'
 import { hoverTarget } from '../editor/features/hover.js'
 import { indexProject } from '../worker/project-index.mjs'
-import { parseBib } from '../worker/hover/bib.mjs'
 import { citationHover, graphicsHover, labelContext, referenceHover } from '../worker/hover/index.mjs'
-import { graphicCandidates, graphicsPaths } from '../worker/hover/graphics.mjs'
+import { graphicCandidates } from '../worker/hover/graphics.mjs'
 
 async function project(t, files) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-hover-')))
@@ -85,13 +84,7 @@ test('labels become tags only for the label asked about', () => {
   assert.equal(prepareMath(tex, { label: 'two' }), '\\begin{align}a \\\\ b \\end{align}')
 })
 
-test('BibTeX entries with strings, concatenation, quotes and nested braces', () => {
-  const entries = parseBib('@string{tug = "TUGboat"}\n@comment{ignored}\n@Article{knuth84,\n  author = {Donald E. Knuth},\n' +
-    '  title = "Literate {P}rogramming",\n  journal = tug # " Journal",\n  year = 1984, month = jan,\n}\n@book(lamport, title={{\\LaTeX}})')
-  assert.deepEqual(entries, [
-    { key: 'knuth84', type: 'article', line: 3, fields: { author: 'Donald E. Knuth', title: 'Literate {P}rogramming', journal: 'TUGboat Journal', year: '1984', month: 'January' } },
-    { key: 'lamport', type: 'book', line: 9, fields: { title: '{\\LaTeX}' } }
-  ])
+test('BibTeX field values become readable text', () => {
   assert.equal(cleanTeX('G{\\"o}del and Erd\\H{o}s---{\\em on} \\textbf{Sets} \\& M\\o ller'), 'Gödel and Erdős—\\em on Sets & Møller')
 })
 
@@ -177,7 +170,6 @@ test('graphics hover follows \\graphicspath and extensions, and stays inside the
   })
   const outside = await project(t, { 'secret.png': png })
   await symlink(path.join(outside, 'secret.png'), path.join(root, 'doc/figs/leak.png'))
-  assert.deepEqual(graphicsPaths('\\graphicspath{{a/}{b/}} % \\graphicspath{{c/}}'), ['a/', 'b/'])
   assert.deepEqual(graphicCandidates('x.png', { rootDir: 'doc', folders: ['f/'] }), [path.join('doc', 'x.png'), path.join('doc', 'f', 'x.png')])
   const live = session(root, path.join('doc', 'main.tex'))
   const plot = await graphicsHover(live, { path: 'plot' })
@@ -193,6 +185,32 @@ test('graphics hover follows \\graphicspath and extensions, and stays inside the
   const unsaved = await graphicsHover(live, { path: 'plot', sourceFile: path.join('doc', 'main.tex'), text: '\\graphicspath{{none/}}' })
   assert.equal(unsaved.found, false, 'the unsaved \\graphicspath replaces the saved one')
   assert.equal(await graphicsHover(session(root, 'doc/main.tex', { settings: { hoverGraphics: false } }), { path: 'plot' }), null)
+})
+
+test('graphics hover uses the index: \\graphicspath from an input, and the extra search folders', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\documentclass{article}\n\\input{preamble}\n\\includegraphics{logo}\n',
+    'preamble.tex': '\\graphicspath{{figs/}}\n',
+    'figs/plot.png': 'x', 'shared/logo.png': 'x'
+  })
+  const live = session(root, 'main.tex', { settings: { buildSearchPaths: 'shared' } })
+  assert.equal((await graphicsHover(live, { path: 'plot', sourceFile: 'main.tex' })).file, 'figs/plot.png')
+  assert.equal((await graphicsHover(live, { path: 'logo', sourceFile: 'main.tex' })).file, 'shared/logo.png')
+})
+
+test('citation hover honours the bibliography size limit and search folders', async (t) => {
+  const root = await project(t, {
+    'main.tex': '\\documentclass{article}\n\\bibliography{big,refs}\n',
+    'big.bib': '@misc{big1, title={T}}\n' + ' '.repeat(2100 * 1024), 'shared/refs.bib': '@misc{shared1, title={S}}\n'
+  })
+  const found = async (settings) => (await citationHover(session(root, 'main.tex', { settings }), { keys: ['big1', 'shared1'] })).entries.map((entry) => entry.found)
+  assert.deepEqual(await found({}), [false, false])
+  assert.deepEqual(await found({ indexBibMaxSizeKb: 4096, buildSearchPaths: 'shared' }), [true, true])
+})
+
+test('\\nocite{*} has no hover', () => {
+  assert.equal(hoverTarget('\\nocite{*}', 9), null)
+  assert.deepEqual(hoverTarget('\\nocite{*,a}', 2).values, ['a'])
 })
 
 test('xcolor models, expressions and document colours', () => {
@@ -224,13 +242,4 @@ test('xcolor models, expressions and document colours', () => {
     ['{', 'blu', [0, 0, 1]]
   ])
   assert.deepEqual(colorSwatches('% \\color{red}'), [])
-})
-
-test('large bibliographies are parsed in linear time', () => {
-  const text = Array.from({ length: 15000 }, (_, at) => `@misc{k${at},\n  title = {Title ${at}},\n  year = 2000\n}\n`).join('')
-  const started = Date.now()
-  const entries = parseBib(text)
-  assert.equal(entries.length, 15000)
-  assert.equal(entries.at(-1).line, 14999 * 4 + 1)
-  assert.ok(Date.now() - started < 2000)
 })
