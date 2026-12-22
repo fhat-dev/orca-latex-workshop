@@ -3,9 +3,9 @@
 // copied into every build snapshot, where TeX reads them on its first pass.
 // The default list is LaTeX Workshop's `latex.clean.fileTypes` (MIT, James-Yu/LaTeX-Workshop),
 // plus chapter .aux files and the biblatex control files.
-import { lstat, readdir, rm } from 'node:fs/promises'
+import { lstat, readdir, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { git, isInside } from './files.mjs'
+import { copySources, git, isInside } from './files.mjs'
 
 export const DEFAULT_FILE_TYPES = [
   '%DOCFILE%.aux', '%DOCFILE%.bbl', '%DOCFILE%.blg', '%DOCFILE%.idx', '%DOCFILE%.ind', '%DOCFILE%.lof',
@@ -23,21 +23,21 @@ export function cleanPatterns(setting, root) {
   const docfile = path.basename(root, path.extname(root))
   const text = typeof setting === 'string' && setting.trim() ? setting : DEFAULT_FILE_TYPES
   return text.split(',').map((item) => item.trim()).filter(Boolean)
-    .map((item) => item.replaceAll('%DOCFILE%', docfile))
     // Patterns name files, never folders.
     .filter((item) => !/[/\\]/.test(item))
-    .map(globToRegExp)
+    // The document's own name is literal, even when it contains * or ?.
+    .map((item) => new RegExp(`^${item.split('%DOCFILE%').map(globSource).join(escapeRegExp(docfile))}$`))
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 /** `*` and `?` within a file name; everything else literal. */
-export function globToRegExp(glob) {
-  const body = [...glob].map((char) => char === '*' ? '.*' : char === '?' ? '.' : char.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')
-  return new RegExp(`^${body}$`)
-}
+const globSource = (glob) => [...glob].map((char) => char === '*' ? '.*' : char === '?' ? '.' : escapeRegExp(char)).join('')
 
 /**
  * The files to remove: in the main document's folder and its subfolders that hold a .tex file
- * (where \include writes chapter .aux files). Never follows links.
+ * (where \include writes chapter .aux files). Never follows links or enters another Git
+ * repository, such as a submodule.
  */
 export async function findAuxFiles(folder, patterns) {
   const found = []
@@ -46,6 +46,7 @@ export async function findAuxFiles(folder, patterns) {
   while (queue.length && budget-- > 0) {
     const directory = queue.shift()
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+    if (directory !== folder && entries.some((entry) => entry.name === '.git')) continue
     const hasTex = directory === folder || entries.some((entry) => entry.isFile() && /\.tex$/i.test(entry.name))
     for (const entry of entries) {
       const file = path.join(directory, entry.name)
@@ -56,12 +57,9 @@ export async function findAuxFiles(folder, patterns) {
   return found.sort()
 }
 
-/** Removes matching files from a build snapshot (which is Workshop's own copy). */
-export async function cleanSnapshot(snapshotRoot, setting) {
-  const files = await findAuxFiles(path.dirname(snapshotRoot), cleanPatterns(setting, snapshotRoot))
-  await Promise.all(files.map((file) => rm(file, { force: true })))
-  return files
-}
+// macOS may store a name decomposed where Git's index has it composed, and a file system that
+// ignores case may spell it differently, so tracked names are compared without either difference.
+const comparable = (name) => name.normalize('NFC').toLowerCase()
 
 /**
  * Removes matching auxiliary files from the worktree for the main document `root` (relative).
@@ -71,17 +69,24 @@ export async function cleanWorktree(worktree, root, setting) {
   const absolute = path.resolve(worktree, root)
   if (!isInside(worktree, absolute)) throw new Error('The main document is outside this worktree.')
   const candidates = await findAuxFiles(path.dirname(absolute), cleanPatterns(setting, absolute))
-  const listing = await git(worktree, 'ls-files', '-z', '--full-name').catch((error) => {
+  // The document itself may be in a submodule, whose files only that repository lists.
+  const listTracked = async () => {
+    const top = await realpath((await git(path.dirname(absolute), 'rev-parse', '--show-toplevel')).replace(/\r?\n$/, ''))
+    return { top, listing: await git(top, 'ls-files', '-z') }
+  }
+  const { top, listing } = await listTracked().catch((error) => {
     throw new Error('Could not list the files Git tracks, so nothing was removed.', { cause: error })
   })
-  const tracked = new Set(listing.split('\0'))
+  const tracked = new Set(listing.split('\0').map(comparable))
+  const folder = path.dirname(absolute)
+  const prefix = path.relative(top, await realpath(folder))
   const removed = []
   const kept = []
   for (const file of candidates) {
     const relative = path.relative(worktree, file)
     const info = await lstat(file).catch(() => null)
     if (!info?.isFile() || !isInside(worktree, file)) continue
-    if (tracked.has(relative.split(path.sep).join('/'))) {
+    if (tracked.has(comparable(path.join(prefix, path.relative(folder, file)).split(path.sep).join('/')))) {
       kept.push(relative)
       continue
     }
@@ -101,15 +106,18 @@ export function describeClean({ removed, kept }) {
 const failedRun = (run) => !run.ok || run.steps.some((step) => !step.missing && step.code !== 0)
 
 /**
- * Clean and retry: when a build fails and the snapshot holds auxiliary files copied from the
- * worktree, remove them from the snapshot and build once more. Workshop's own output folder is
+ * Clean and retry: when a build fails and auxiliary files were copied in from the worktree,
+ * build once more in a fresh copy of the source without them. Workshop's own output folder is
  * always fresh, so with nothing copied in a retry could not change the result.
  */
-export async function retryClean(run, { snapshotRoot, output, settings, signal, compile }) {
+export async function retryClean(run, { pristine, snapshot, root, output, settings, signal, compile }) {
   if (!settings.buildCleanAndRetry || !failedRun(run) || signal?.aborted) return run
-  const removed = await cleanSnapshot(snapshotRoot, settings.buildCleanFileTypes)
+  // Looked up in the untouched copy: `snapshot` may also hold files the failed build wrote.
+  const removed = await findAuxFiles(path.dirname(path.join(pristine, root)), cleanPatterns(settings.buildCleanFileTypes, root))
   if (!removed.length) return run
-  await rm(output, { recursive: true, force: true })
+  await Promise.all([snapshot, output].map((folder) => rm(folder, { recursive: true, force: true })))
+  await copySources(pristine, snapshot)
+  await Promise.all(removed.map((file) => rm(path.join(snapshot, path.relative(pristine, file)), { force: true })))
   const retried = await compile()
   const note = `The first build failed, so Workshop built again without ${removed.length} auxiliary file${removed.length === 1 ? '' : 's'} copied from the worktree. Clean them with LaTeX: Clean auxiliary files.`
   return { ...retried, issues: [{ severity: 'info', file: null, line: null, message: note }, ...retried.issues] }

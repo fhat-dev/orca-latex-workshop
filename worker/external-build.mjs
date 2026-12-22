@@ -1,11 +1,13 @@
 // Section 1 (build): an external build command (a Makefile target or a script) that replaces
 // latexmk and the engine. It runs on the same snapshot as every build, without a shell.
 // Placeholder names follow LaTeX Workshop's (MIT, James-Yu/LaTeX-Workshop, src/utils/utils.ts).
-import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { buildEnv, run } from './compile.mjs'
-import { isInside } from './files.mjs'
-import { parseLog } from './logparse.mjs'
+import { fingerprint, isInside } from './files.mjs'
+import { bibIssues } from './log/biblog.mjs'
+import { parseLog, sortIssues } from './logparse.mjs'
 
 const LOG_TAIL_BYTES = 12 * 1024
 
@@ -107,7 +109,7 @@ export async function runExternalBuild({ command, outDirSetting = '', root, proj
   const name = jobname ?? path.basename(root, path.extname(root))
   const folders = [...new Set([target, outDir, path.dirname(root)])]
   // Outputs copied in from the worktree must not pass for this build's.
-  await Promise.all(folders.flatMap((folder) => ['.pdf', '.synctex.gz', '.log']
+  await Promise.all(folders.flatMap((folder) => ['.pdf', '.synctex.gz', '.log', '.blg']
     .map((extension) => rm(path.join(folder, name + extension), { force: true }))))
 
   let program = argv[0]
@@ -117,18 +119,22 @@ export async function runExternalBuild({ command, outDirSetting = '', root, proj
   const result = await run(program, argv.slice(1), { cwd: projectRoot, env, signal })
   const steps = [{ tool: 'external', code: result.code, timedOut: result.timedOut }]
 
-  let pdfPath = null
-  for (const folder of folders) {
-    if (await fileInfo(path.join(folder, name + '.pdf'))) {
-      pdfPath = path.join(folder, name + '.pdf')
-      break
-    }
+  const folderWith = async (extension, candidates) => {
+    for (const folder of candidates) if (await fileInfo(path.join(folder, name + extension))) return folder
+    return null
   }
-  const outputFolder = pdfPath ? path.dirname(pdfPath) : target
-  const log = await readFile(path.join(outputFolder, name + '.log'), 'utf8').catch(() => '')
+  const pdfFolder = await folderWith('.pdf', folders)
+  const pdfPath = pdfFolder && path.join(pdfFolder, name + '.pdf')
+  const outputFolder = pdfFolder ?? target
+  // A failed command may leave its log beside the document instead of in the output folder.
+  const logFolders = [outputFolder, ...folders]
+  const logFolder = await folderWith('.log', logFolders)
+  const log = logFolder ? await readFile(path.join(logFolder, name + '.log'), 'utf8') : ''
   const dir = path.dirname(root)
+  const blgFolder = await folderWith('.blg', logFolders)
+  const bibliography = blgFolder ? await bibIssues({ outDir: blgFolder, base: name, dirs: [dir, projectRoot], keep: keepIssue }) : []
   // keepIssue: the log filter compileDocument also gets (badbox and exclusion settings).
-  const issues = parseLog(log, { keep: keepIssue }).map((issue) => {
+  const issues = sortIssues([...parseLog(log, { keep: keepIssue }), ...bibliography]).map((issue) => {
     if (!issue.file) return issue
     const relative = path.relative(dir, path.resolve(dir, issue.file))
     return { ...issue, file: relative.startsWith('..') || path.isAbsolute(relative) ? issue.file : slash(relative) }
@@ -163,4 +169,48 @@ export async function runExternalBuild({ command, outDirSetting = '', root, proj
     durationMs: Date.now() - started,
     logTail: (log || output).slice(-LOG_TAIL_BYTES)
   }
+}
+
+// Files TeX and BibTeX read, images and data. CMakeLists.txt is a build script despite its name.
+const DOCUMENT_SOURCE = /\.(?:tex|ltx|bib|sty|cls|bst|bbx|cbx|def|cfg|clo|tikz|pgf|pdf|png|jpe?g|eps|ps|svg|gif|tiff?|bmp|webp|csv|tsv|dat|txt)$/i
+const isDocumentSource = (name) => DOCUMENT_SOURCE.test(name) && !/^cmakelists\.txt$/i.test(name)
+
+/** Every link and every file that is not a document source below `root`, relative to it. */
+async function buildFiles(root, folder = '', found = new Set()) {
+  for (const entry of await readdir(path.join(root, folder), { withFileTypes: true })) {
+    const relative = path.join(folder, entry.name)
+    if (entry.isDirectory()) await buildFiles(root, relative, found)
+    else if (entry.isSymbolicLink() || !isDocumentSource(entry.name)) found.add(relative)
+  }
+  return found
+}
+
+/** A proposal changed files the external build command may run, and nobody has confirmed them. */
+export class BuildFilesChanged extends Error {
+  constructor(files, digest) {
+    super(`The agent changed files that your external build command may run: ${files.slice(0, 8).join(', ')}${files.length > 8 ? ` and ${files.length - 8} more` : ''}.`)
+    this.digest = digest
+  }
+}
+
+/**
+ * Refuses to build `snapshot`, a copy of a proposal's draft, with the external command when files
+ * other than document sources differ from `baseline`. `confirmed` is the digest of the changes the
+ * person was shown and chose to build; it is remembered in proposal.buildFilesApproved.
+ */
+export async function checkBuildFiles(settings, proposal, baseline, snapshot, confirmed) {
+  const command = settings?.buildExternalCommand?.trim()
+  if (!command) return
+  const changes = []
+  for (const file of [...await buildFiles(snapshot, '', await buildFiles(baseline))].sort()) {
+    // A path that cannot be read safely, such as one now below a link, always counts as changed.
+    const [before, after] = await Promise.all([[baseline, 'before'], [snapshot, 'after']]
+      .map(([root, side]) => fingerprint(root, file).catch(() => side)))
+    if (before !== after) changes.push([file, after])
+  }
+  if (!changes.length) return
+  const digest = createHash('sha256').update(JSON.stringify([command, changes])).digest('hex')
+  if (proposal.buildFilesApproved?.includes(digest)) return
+  if (digest !== confirmed) throw new BuildFilesChanged(changes.map(([file]) => file), digest)
+  proposal.buildFilesApproved = [...(proposal.buildFilesApproved ?? []), digest]
 }

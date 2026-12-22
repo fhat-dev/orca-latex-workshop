@@ -33,8 +33,10 @@ export function setupBuildControls({ stop, compile, clean, cleanStatus, key, onE
     try {
       await orca.plugin.request('build.stop', { key: session })
     } catch (error) {
-      stop.disabled = false
       onError(error)
+    } finally {
+      // The next build may start before the editor sees this one end.
+      stop.disabled = false
     }
   })
   return {

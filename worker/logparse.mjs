@@ -9,7 +9,8 @@ const WARNING = /^(?:(LaTeX|Package|Class)\s*(\S*)\s+Warning|LaTeX Font Warning|
 const INPUT_LINE = /on input line (\d+)/
 const BADBOX = /^((?:Overfull|Underfull) \\[hv]box .*?)(?: in paragraph at lines (\d+)--\d+| detected at line (\d+)| has occurred while \\output is active)?\s*$/
 
-const MAX_ISSUES = 200
+// For warnings and badboxes only: an error is never left out.
+const MAX_WARNINGS = 200
 
 function normaliseFile(file) {
   return file.replace(/^\.\//, '')
@@ -69,10 +70,14 @@ export function parseLog(log, { keep } = {}) {
   const sourceAt = (i) => (fileAt[i] ? normaliseFile(fileAt[i]) : null)
   const issues = []
   const seen = new Set()
+  let warnings = 0
   const push = (issue) => {
     const key = `${issue.severity}|${issue.file}|${issue.line}|${issue.message}`
-    if (seen.has(key) || issues.length >= MAX_ISSUES) return
-    if (keep && issue.severity !== 'error' && !keep(issue)) return
+    if (seen.has(key)) return
+    if (issue.severity !== 'error') {
+      if (warnings >= MAX_WARNINGS || (keep && !keep(issue))) return
+      warnings += 1
+    }
     seen.add(key)
     issues.push(issue)
   }

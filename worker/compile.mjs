@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { killTree } from './build-control.mjs'
 import { latexmkRcArgs } from './latexmkrc.mjs'
-import { bibIssues } from './log/biblog.mjs'
+import { bibExitIsHarmless, bibIssues } from './log/biblog.mjs'
 import { needsRerun, parseLog, sortIssues } from './logparse.mjs'
 import { findRequirements } from './requirements.mjs'
 
@@ -23,7 +23,7 @@ export function isSafeRoot(relative) {
   return !/[\x00-\x1f\x7f]/.test(relative) && !/^[-&|]|[`"$\\]/.test(path.basename(relative))
 }
 
-export function run(command, args, { cwd, env, signal }) {
+export function run(command, args, { cwd, env, signal, timeoutMs = STEP_TIMEOUT_MS }) {
   return new Promise((resolve) => {
     let output = ''
     // Its own process group, so stopping latexmk also stops the engine it started (killTree).
@@ -34,8 +34,18 @@ export function run(command, args, { cwd, env, signal }) {
     }
     child.stdout.on('data', collect)
     child.stderr.on('data', collect)
-    const timer = setTimeout(() => killTree(child), STEP_TIMEOUT_MS)
-    const onAbort = () => killTree(child)
+    const kill = () => {
+      killTree(child)
+      // A process that left the group can hold these pipes open, and `close` waits for them.
+      child.stdout.destroy()
+      child.stderr.destroy()
+    }
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      kill()
+    }, timeoutMs)
+    const onAbort = kill
     signal?.addEventListener('abort', onAbort, { once: true })
     if (signal?.aborted) onAbort()
     child.on('error', (error) => {
@@ -43,10 +53,10 @@ export function run(command, args, { cwd, env, signal }) {
       signal?.removeEventListener('abort', onAbort)
       resolve({ code: -1, output: `${output}\n${error.message}`, timedOut: false })
     })
-    child.on('close', (code, killedBy) => {
+    child.on('close', (code) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
-      resolve({ code: code ?? -1, output, timedOut: killedBy === 'SIGKILL' && !signal?.aborted })
+      resolve({ code: code ?? -1, output, timedOut })
     })
   })
 }
@@ -82,6 +92,7 @@ async function exists(file) {
  * @param {ReturnType<import('./preamble.mjs').createPreambleCache>} [options.preambleCache]  precompiled preambles, when on
  * @param {(issue: object) => boolean} [options.keepIssue]  which warnings and badboxes to list (errors are always kept)
  * @param {AbortSignal} [options.signal]
+ * @param {number} [options.stepTimeoutMs]  how long one tool may run (tests shorten it)
  */
 export async function compileDocument(options) {
   const started = Date.now()
@@ -213,7 +224,7 @@ async function compileOnce(options, format) {
     if (format) args.push(`-pdflatex="${engineCommand}" -fmt=${format.name} %O %S`)
     if (outDir !== dir) args.push(`-outdir=${outDir}`)
     args.push(fileArg)
-    const result = await run(options.tools.latexmk, args, { cwd: dir, env, signal: options.signal })
+    const result = await run(options.tools.latexmk, args, { cwd: dir, env, signal: options.signal, timeoutMs: options.stepTimeoutMs })
     // A latexmk whose internals the guard does not know must not run unguarded.
     if (result.code !== 0 && result.output.includes('WORKSHOP-GUARD-UNSUPPORTED')) {
       return compileOnce({ ...options, useLatexmk: false }, format)
@@ -221,18 +232,23 @@ async function compileOnce(options, format) {
     const refused = /^WORKSHOP-REFUSED-NAME (.*)$/m.exec(result.output)
     steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut })
     if (refused) toolError = `The document uses a file name that could run a command, so the build was stopped: ${refused[1].slice(0, 200)}`
+    else if (result.timedOut) toolError = `latexmk took longer than ${(options.stepTimeoutMs ?? STEP_TIMEOUT_MS) / 1000} s and was stopped.`
     else if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
   } else {
     if (outDir !== dir) await prepareChapterDirs(dir, outDir, options.projectRoot ?? dir)
     let runs = 0
     let bibDone = false
     for (;;) {
-      if (options.signal?.aborted) break
-      const result = await run(engineCommand, [...common, ...engineOptions, ...(format ? [`-fmt=${format.name}`] : []), fileArg], { cwd: dir, env, signal: options.signal })
+      if (options.signal?.aborted) {
+        // The PDF so far lacks this pass, so it must not count as a finished build.
+        steps.push({ tool: options.engine, code: -1 })
+        break
+      }
+      const result = await run(engineCommand, [...common, ...engineOptions, ...(format ? [`-fmt=${format.name}`] : []), fileArg], { cwd: dir, env, signal: options.signal, timeoutMs: options.stepTimeoutMs })
       runs += 1
       steps.push({ tool: options.engine, code: result.code, timedOut: result.timedOut })
       if (result.timedOut) {
-        toolError = `${options.engine} took longer than ${STEP_TIMEOUT_MS / 1000} s and was stopped.`
+        toolError = `${options.engine} took longer than ${(options.stepTimeoutMs ?? STEP_TIMEOUT_MS) / 1000} s and was stopped.`
         break
       }
       if (result.code === -1 && !(await exists(logPath))) {
@@ -267,7 +283,7 @@ async function compileOnce(options, format) {
           if (!options.tools[bibTool]) {
             steps.push({ tool: bibTool, code: -1, missing: true })
           } else {
-            const bib = await run(options.tools[bibTool], bibArgs, { cwd: outDir, env, signal: options.signal })
+            const bib = await run(options.tools[bibTool], bibArgs, { cwd: outDir, env, signal: options.signal, timeoutMs: options.stepTimeoutMs })
             steps.push({ tool: bibTool, code: bib.code, output: bib.output.slice(-2000) })
             if (runs < MAX_ENGINE_RUNS) continue
           }
@@ -292,9 +308,10 @@ async function compileOnce(options, format) {
     return { ...issue, file: relative.startsWith('..') || path.isAbsolute(relative) ? absolute : relative.split(path.sep).join('/') }
   })
   for (const step of steps) {
-    if (step.missing) {
-      continue // reported as a requirement below
-    } else if (/^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool) && step.code !== 0 &&
+    if (step.missing) continue // reported as a requirement below
+    const isBib = /^(?:bibtex|bibtex8|bibtexu|upbibtex|pbibtex|biber)$/.test(step.tool)
+    if (isBib && await bibExitIsHarmless({ outDir, base, step })) step.code = 0
+    if (isBib && step.code !== 0 &&
         !bibliography.some((issue) => issue.severity === 'error')) {
       const detail = (step.output ?? '').split('\n').filter((line) => /error|ERROR|I couldn't|I found no/.test(line)).slice(0, 5).join(' ')
       issues.unshift({ severity: 'warning', file: null, line: null, message: `${step.tool} failed${detail ? `: ${detail}` : '.'}` })
