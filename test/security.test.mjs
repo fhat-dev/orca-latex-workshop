@@ -114,6 +114,40 @@ test('guarded latexmk still builds an index, citations and accented file names',
   assert.ok(output.some((file) => file.endsWith('.ind')) && output.some((file) => file.endsWith('.bbl')))
 })
 
+test("the user's own latexmkrc still works", { skip: needs('latexmk', 'pdflatex') }, async (t) => {
+  const { directory, source, build } = await project(t, {
+    'main.tex': article('hi\\IfFileExists{\\jobname.gls}{\\input{\\jobname.gls}}{\\typeout{No file \\jobname.gls.}}',
+      '\\newwrite\\w\\immediate\\openout\\w=\\jobname.glo\\immediate\\write\\w{made by a custom rule}\\immediate\\closeout\\w')
+  })
+  const { HOME, XDG_CONFIG_HOME } = process.env
+  t.after(() => Object.assign(process.env, { HOME }, XDG_CONFIG_HOME === undefined ? {} : { XDG_CONFIG_HOME }))
+  process.env.HOME = directory
+  delete process.env.XDG_CONFIG_HOME
+  const rc = path.join(directory, '.latexmkrc')
+  await writeFile(rc, `add_cus_dep('glo', 'gls', 0, 'copy_glossary');
+sub copy_glossary { return system("cp \\"$_[0].glo\\" \\"$_[0].gls\\""); }
+`)
+  // With and without a project rc file, which makes Workshop pass the user's rc itself.
+  for (const projectRc of [false, true]) {
+    if (projectRc) await writeFile(path.join(source, '.latexmkrc'), 'die "project rc ran";')
+    const { revision, error } = await build()
+    assert.ok(revision, error)
+    assert.ok((await readdir(path.dirname(revision.pdf))).includes('main.gls'))
+  }
+  // Unquoted names cannot be made safe, so latexmk is not used.
+  await writeFile(rc, '$quote_filenames = 0;')
+  const run = await compileDocument({ root: path.join(source, 'main.tex'), engine: 'pdflatex', tools, tex: {}, searchDirs: dirs, outDir: path.join(directory, 'out'), useLatexmk: true, shellEscape: false })
+  assert.ok(run.ok)
+  assert.equal(run.usedLatexmk, false)
+})
+
+test('latexmk refuses generated names that read as options', { skip: needs('latexmk', 'pdflatex') }, async (t) => {
+  const { build } = await project(t, {
+    'main.tex': '\\documentclass{article}\\newwrite\\w\\immediate\\openout\\w="-oother.idx"\\immediate\\write\\w{\\string\\indexentry{a}{1}}\\immediate\\closeout\\w\\typeout{Writing index file -oother.idx}\\begin{document}hi\\end{document}\n'
+  })
+  assert.match((await build()).error, /file name that could run a command/)
+})
+
 test('a latexmk the guard does not know is not used', { skip: needs('pdflatex') }, async (t) => {
   const { directory, source } = await project(t, { 'main.tex': article('hi') })
   const latexmk = path.join(directory, 'latexmk')

@@ -13,7 +13,7 @@ no warnings;
     my $unsafe = sub {
         foreach my $name (@_) {
             next if !defined $name;
-            return 1 if $name =~ /[`"\$\x00-\x1f\x7f]/ || $name =~ /^\s*[|<>+]/ || $name =~ /\|\s*$/;
+            return 1 if $name =~ /[`"\$\x00-\x1f\x7f]/ || $name =~ /^\s*[-&|<>+]/ || $name =~ /\|\s*$/;
             # latexmk uses \ only in Windows paths.
             return 1 if $^O ne 'MSWin32' && $name =~ /\\/;
         }
@@ -32,6 +32,8 @@ no warnings;
     };
 
     *{'main::Run_subst'} = sub {
+        # Without $quote_filenames the names are not even quoted, so checking them is not enough.
+        die "WORKSHOP-GUARD-UNSUPPORTED quote\n" if $quote ne '"';
         # Arguments: command, message, options, source, dest, base.
         $require_safe->( @_[3 .. 5], $rule_names->() );
         # "$make <file>" is the one command latexmk writes a document's file name into itself.
