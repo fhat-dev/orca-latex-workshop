@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { compileDocument } from './compile.mjs'
+import { compileDocument, isSafeRoot } from './compile.mjs'
 import { chooseEngine } from './discover.mjs'
 import { copySources, isInside } from './files.mjs'
 import { detectTools } from './tools.mjs'
@@ -16,6 +16,9 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
   const folder = texBinDir.trim()
   const extraDir = folder.startsWith('~/') ? path.resolve(os.homedir(), folder.slice(2)) : folder
   if (extraDir && !path.isAbsolute(extraDir)) throw new Error('Extra TeX bin folder must be an absolute path.')
+  if (!isSafeRoot(relativeRoot)) {
+    throw new Error('Rename the main document: its name contains a character that TeX tools can run as a command or read as an option.')
+  }
   const id = randomUUID()
   const base = path.join(directory, id)
   const snapshot = path.join(base, 'source')
@@ -31,7 +34,11 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
     const engine = await chooseEngine(root, engineSetting)
     if (diffBase) {
       if (!tools.latexdiff) throw new Error('Install latexdiff or configure the TeX bin folder to use Inline diff.')
-      const { stdout } = await promisify(execFile)(tools.latexdiff, ['--flatten', diffBase, root], {
+      // For files declared as ASCII, latexdiff opens included names in a way that can run them as
+      // commands. ASCII is also UTF-8, which it opens safely.
+      const ascii = (await Promise.all([diffBase, root].map((file) => readFile(file, 'latin1'))))
+        .some((text) => /\[ascii\]\s*\{inputenc\}/i.test(text))
+      const { stdout } = await promisify(execFile)(tools.latexdiff, [...(ascii ? ['--encoding=utf8'] : []), '--flatten', diffBase, root], {
         cwd: path.dirname(root), env: { ...process.env, PATH: dirs.join(path.delimiter) },
         encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 60000, signal
       }).catch((error) => {

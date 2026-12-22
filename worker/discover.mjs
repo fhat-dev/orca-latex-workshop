@@ -1,5 +1,5 @@
 // Finds the LaTeX documents in a workspace and works out which file is the one to compile.
-import { open, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { open, readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from './files.mjs'
 
@@ -8,10 +8,12 @@ const MAX_DEPTH = 6
 const MAX_ENTRIES = 20000
 const MAX_DOCS = 300
 
+// Every repeat below is bounded or stays on its line: these run on the worker's main thread, over
+// files from any project.
 const DOCUMENTCLASS = /^[^%\n]*\\documentclass\b/m
-const MAGIC_ROOT = /^\s*%\s*!\s*TEX\s+root\s*=\s*(.+?)\s*$/im
-const MAGIC_PROGRAM = /^\s*%\s*!\s*TEX\s+(?:TS-)?program\s*=\s*(\w+)\s*$/im
-const UNICODE_PACKAGES = /^[^%\n]*\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*\b(?:fontspec|unicode-math|polyglossia|xeCJK|luaotfload)\b/m
+const MAGIC_ROOT = /^[ \t]*%[ \t]*![ \t]*TEX[ \t]+root[ \t]*=[ \t]*([^\s][^\n]{0,4095})$/im
+const MAGIC_PROGRAM = /^[ \t]*%[ \t]*![ \t]*TEX[ \t]+(?:TS-)?program[ \t]*=[ \t]*(\w+)[ \t\r]*$/im
+const UNICODE_PACKAGES = /^[^%\n]*\\(?:usepackage|RequirePackage)\s{0,20}(?:\[[^\]]{0,2000}\])?\s{0,20}\{[^}]{0,2000}\b(?:fontspec|unicode-math|polyglossia|xeCJK|luaotfload)\b/m
 
 /** Reads at most `limit` bytes from the start of a file, as text. */
 async function readHead(file, limit = 256 * 1024) {
@@ -61,7 +63,7 @@ export async function discoverReviewRoot(worktree, prefix, complete) {
   for (const { file, rel, head } of matches) {
     const magic = MAGIC_ROOT.exec(head)
     if (magic) {
-      const absolute = path.resolve(path.dirname(file), magic[1])
+      const absolute = path.resolve(path.dirname(file), magic[1].trim())
       const target = isInside(worktree, absolute) && await realpath(absolute).catch(() => null)
       if (target && isInside(worktree, target) && /\.tex$/i.test(target) &&
           (await stat(target).catch(() => null))?.isFile()) {
@@ -141,7 +143,7 @@ export async function resolveRoot(file, stopAt) {
   }
   const magic = MAGIC_ROOT.exec(head)
   if (magic) {
-    const target = path.resolve(path.dirname(file), magic[1])
+    const target = path.resolve(path.dirname(file), magic[1].trim())
     try {
       if ((await stat(target)).isFile()) return target
     } catch {
@@ -175,7 +177,7 @@ export async function chooseEngine(file, setting) {
   if (setting && setting !== 'auto') return setting
   let text = ''
   try {
-    text = await readFile(file, 'utf8')
+    text = await readHead(file)
   } catch {
     return 'pdflatex'
   }
