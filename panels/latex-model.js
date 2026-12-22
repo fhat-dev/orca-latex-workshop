@@ -31,13 +31,13 @@ export function buildSummary(build) {
 }
 
 /**
- * The .tex file and line a diagnostic opens, or null. Mirrors the build log in the editor: a
- * relative .tex path without `..`, or the root when only a line is known.
+ * The .tex or .bib file and line a diagnostic opens, or null. Mirrors the build log in the editor: a
+ * relative path without `..`, or the root when only a line is known.
  */
 export function issueTarget(issue, root) {
   const file = issue.file || (issue.line ? root : null)
   if (!Number.isSafeInteger(issue.line) || issue.line < 1 || typeof file !== 'string') return null
-  if (/^[/\\]/.test(file) || /^[A-Za-z]:/.test(file) || file.split(/[/\\]/).includes('..') || !/\.tex$/i.test(file)) return null
+  if (/^[/\\]/.test(file) || /^[A-Za-z]:/.test(file) || file.split(/[/\\]/).includes('..') || !/\.(?:tex|bib)$/i.test(file)) return null
   return { file, line: issue.line }
 }
 

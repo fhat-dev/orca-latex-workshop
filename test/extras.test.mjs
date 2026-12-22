@@ -158,7 +158,9 @@ test('the word counter counts once per build, respects the interval and hides wh
   const updates = []
   const settings = { wordCountEnabled: true, wordCountInterval: 5 }
   const session = fakeSession('/w')
-  const active = { current: () => (settings.closed ? null : { key: 'k', session, sourceFile: 'main.tex' }) }
+  session.watching = true
+  let key = 'k'
+  const active = { current: () => (settings.closed ? null : { key, session, sourceFile: 'main.tex' }) }
   const result = { count: { total: 1500, text: 1400, headers: 60, captions: 40, headerCount: 3, floats: 1, inlineMath: 2, displayMath: 0, errors: [] }, target: { scope: 'project', relative: 'main.tex' } }
   const counter = new WordCounter({
     host: { call: async (method, params) => { updates.push([method, params]); return { ok: true } } },
@@ -182,10 +184,19 @@ test('the word counter counts once per build, respects the interval and hides wh
   await counter.tick()
   assert.equal(calls.length, 2, 'nothing changed, automatic builds on: no recount')
   assert.equal(updates.length, 1, 'an unchanged item is not sent again')
+  key = 'other'
+  now += 100
+  await counter.tick()
+  assert.equal(calls.length, 3, 'another document is counted at once')
   settings.autoCompile = false
   now += 5000
   await counter.tick()
-  assert.equal(calls.length, 3, 'with automatic builds off, the interval alone triggers a count')
+  assert.equal(calls.length, 4, 'with automatic builds off, the interval alone triggers a count')
+  settings.autoCompile = true
+  session.watching = false
+  now += 5000
+  await counter.tick()
+  assert.equal(calls.length, 5, 'before the first build nothing watches saves, so the interval triggers a count')
   settings.wordCountEnabled = false
   await counter.tick()
   assert.deepEqual(updates.at(-1), ['statusBar.update', { id: 'word-count', visible: false }])
@@ -250,6 +261,7 @@ test('the panel model labels builds, links diagnostics and formats word counts',
   assert.equal(buildSummary({ buildNumber: 2, durationMs: 1500, errors: 1, warnings: 2, badboxes: 3 }), 'Build 2 · 1.50 s · 1 error, 2 warnings, 3 bad boxes')
   assert.deepEqual(issueTarget({ file: null, line: 4 }, 'main.tex'), { file: 'main.tex', line: 4 })
   for (const file of ['/abs.tex', '../up.tex', 'C:/x.tex', 'style.sty']) assert.equal(issueTarget({ file, line: 1 }, 'main.tex'), null, file)
+  assert.deepEqual(issueTarget({ file: 'refs.bib', line: 2 }, 'main.tex'), { file: 'refs.bib', line: 2 })
   assert.equal(issueTarget({ file: 'a.tex', line: null }, 'main.tex'), null)
   const row = issueItem({ severity: 'badbox', file: 'a.tex', line: 3, message: 'Overfull \\hbox' }, 'main.tex', 0)
   assert.deepEqual(row, { key: '0', icon: 'info', title: 'Overfull \\hbox', description: 'bad box · a.tex:3', target: { file: 'a.tex', line: 3 } })
@@ -279,11 +291,12 @@ test('the panel state follows the active document and its build', () => {
   assert.equal(panelState({ ...document, session: { ...session, buildState: () => ({ ...session.buildState(), stopped: true }) } }, null).build.stopped, true)
   assert.equal(state.issues.length, 2)
   assert.equal(state.wordCount.total, 5)
-  assert.deepEqual(state.actions.map(({ id }) => id), ['word-count'], 'Build is hidden while a build runs')
+  assert.deepEqual(state.actions.map(({ id }) => id), ['stop', 'word-count'], 'Build is hidden while a build runs')
   assert.equal(panelState(document, { ...count, key: 'other' }).wordCount, null, 'a count of another document is not shown')
   assert.deepEqual(toolbarActions(document, false).map(({ id, input }) => [id, input]), [
     ['build', { compile: true, key: 'k', sourceFile: 'main.tex' }],
-    ['word-count', { key: 'k', sourceFile: 'main.tex' }]
+    ['word-count', { key: 'k', sourceFile: 'main.tex' }],
+    ['clean', { key: 'k', sourceFile: 'main.tex' }]
   ])
   const extra = [{ id: 'stop', label: 'Stop', icon: 'stop', request: 'build.stop', when: 'building' }]
   assert.deepEqual(toolbarActions(document, true, extra).map(({ id }) => id), ['stop'])

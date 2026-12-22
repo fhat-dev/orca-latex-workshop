@@ -1,10 +1,11 @@
 // The LaTeX panel's toolbar. Each action names a worker request the panel sends with
 // `{ key, sourceFile, ...input }` for the active document. `when` is `always`, `idle` (no build
-// running) or `building`. Other sections add their actions here, one line each, e.g.
-//   { id: 'stop', label: 'Stop', icon: 'stop', request: 'build.stop', when: 'building' },
+// running) or `building`. The panel shows the `message` of the answer, if it has one.
 export const TOOLBAR_ACTIONS = [
   { id: 'build', label: 'Build', icon: 'play', request: 'review.buildState', input: { compile: true }, when: 'idle' },
-  { id: 'word-count', label: 'Count words', icon: 'file-text', request: 'extras.wordCount', when: 'always' }
+  { id: 'stop', label: 'Stop', icon: 'stop', request: 'build.stop', when: 'building' },
+  { id: 'word-count', label: 'Count words', icon: 'file-text', request: 'extras.wordCount', when: 'always' },
+  { id: 'clean', label: 'Clean', icon: 'delete', request: 'build.clean', when: 'idle' }
 ]
 
 /** The actions to show for a document, with the request input filled in. */

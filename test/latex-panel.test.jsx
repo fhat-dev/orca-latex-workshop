@@ -10,7 +10,8 @@ const toolbar = {
   wordCount: null,
   actions: [
     { id: 'build', label: 'Build', icon: 'play', request: 'review.buildState', input: { compile: true, key: 'k1', sourceFile: 'chapters/intro.tex' } },
-    { id: 'word-count', label: 'Count words', icon: 'file-text', request: 'extras.wordCount', input: { key: 'k1', sourceFile: 'chapters/intro.tex' } }
+    { id: 'word-count', label: 'Count words', icon: 'file-text', request: 'extras.wordCount', input: { key: 'k1', sourceFile: 'chapters/intro.tex' } },
+    { id: 'clean', label: 'Clean', icon: 'delete', request: 'build.clean', input: { key: 'k1', sourceFile: 'chapters/intro.tex' } }
   ]
 }
 
@@ -32,6 +33,7 @@ test('runs toolbar actions, counts words and opens diagnostics', async () => {
       }),
       'review.buildState': (input) => { seen.push(['build', input]); return null },
       'extras.wordCount': (input) => { seen.push(['count', input]); counted = true; return null },
+      'build.clean': () => ({ message: 'Removed 2 auxiliary files.' }),
       'review.openSource': (input) => { seen.push(['open', input]); return { opened: true } },
       'extras.packages': () => ({ key: 'k1', packages: [{ name: 'amsmath', options: '', file: 'main.tex', line: 2 }] }),
       'extras.texdoc': (input) => { seen.push(['texdoc', input]); return { opened: true, message: 'Opened User guide for amsmath.' } }
@@ -45,6 +47,8 @@ test('runs toolbar actions, counts words and opens diagnostics', async () => {
   await view.press({ role: 'button', text: 'Count words' })
   assert.equal(seen.at(-1)[0], 'count')
   assert.ok(view.find({ text: 'main.tex and its inputs' }))
+  await view.press({ role: 'button', text: 'Clean' })
+  assert.ok(view.find({ text: 'Removed 2 auxiliary files.' }))
   await view.press({ label: 'Undefined control sequence.' })
   assert.deepEqual(seen.at(-1), ['open', { key: 'k1', file: 'chapters/intro.tex', line: 12 }])
   await view.toggle({ label: 'Package documentation' })

@@ -730,6 +730,9 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "notifications:show"
     }
   ]
 }

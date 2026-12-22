@@ -8,6 +8,7 @@ import { buildBadge, buildSummary, issueItem, wordCountView } from './latex-mode
 
 const state = atom(null)
 const failure = atom('')
+const notice = atom('')
 const busy = atom('')
 const packages = atom({ key: null, list: [], loading: false })
 const docName = atom('')
@@ -48,8 +49,10 @@ async function refresh() {
 
 async function run(action) {
   set(busy, action.id)
+  set(notice, '')
   try {
-    await plugin.request(action.request, action.input, { timeoutMs: 120_000 })
+    const result = await plugin.request(action.request, action.input, { timeoutMs: 120_000 })
+    set(notice, result?.message ?? '')
     set(failure, '')
   } catch (error) {
     set(failure, error.message)
@@ -152,6 +155,7 @@ export default function Panel() {
             disabled={Boolean(running)} onPress={() => run(action)}>{action.label}</Button>
         ))}
       </Toolbar>
+      {read(notice) ? <Text size="sm" muted>{read(notice)}</Text> : null}
       {message ? <Callout tone="danger">{message}</Callout> : null}
       {build?.status === 'failed' && !build.stopped && build.error && !build.errors
         ? <Callout tone="danger" title="Build failed">{build.error}</Callout> : null}

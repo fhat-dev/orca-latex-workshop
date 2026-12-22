@@ -142,9 +142,12 @@ export class WordCounter {
     }
   }
 
+  target(document, options) {
+    return JSON.stringify([document.key, options.scope === 'file' ? document.sourceFile : null, options.scope])
+  }
+
   signature(document, options) {
-    return JSON.stringify([document.key, options.scope === 'file' ? document.sourceFile : null, options.scope,
-      document.session.buildNumber, options.texBinDir])
+    return JSON.stringify([this.target(document, options), document.session.buildNumber, options.texBinDir])
   }
 
   /** Runs every two seconds; counts only when something changed and the interval has passed. */
@@ -161,9 +164,11 @@ export class WordCounter {
     const signature = this.signature(document, options)
     const changed = signature !== this.last?.signature
     const elapsed = this.now() - (this.last?.at ?? 0)
-    // With automatic builds off, saves don't change the build number, so recount on the interval.
-    const due = changed || !options.autoCompile
-    if (!due || elapsed < options.intervalMs) {
+    // Saves change the build number only while automatic builds run, so otherwise recount on the interval.
+    const due = changed || !options.autoCompile || !document.session.watching
+    // Never leave another document's count, or another scope's, on screen for the interval.
+    const target = this.target(document, options)
+    if (!due || (target === this.last?.target && elapsed < options.intervalMs)) {
       // A count made while the item was off (by the command) shows once it is turned on.
       if (!changed && this.last) await this.show(this.last.result)
       return
@@ -179,7 +184,7 @@ export class WordCounter {
     this.running = (async () => {
       const at = this.now()
       const result = await this.count(document, { scope: options.scope, texBinDir: options.texBinDir, signal: this.controller.signal })
-      this.last = { key: document.key, signature, at, result }
+      this.last = { key: document.key, target: this.target(document, options), signature, at, result }
       if (options.enabled) await this.show(result)
       return result
     })().finally(() => { this.running = null })

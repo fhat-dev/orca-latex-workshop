@@ -149,6 +149,10 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - A backslash lists common commands, with tab stops for their arguments, and the macros the project defines with `\newcommand`, `\DeclareMathOperator` or `\def`. Commands from a package appear when the document loads it. Choosing `\ref`, `\cite`, `\begin` or `\includegraphics` opens the suggestions for its argument.
 - `\gls{`, `\Glspl{`, `\acrshort{`, `\ac{` and the other glossary commands list the entries defined with `\newglossaryentry` or `\newacronym`. `\usepackage{` and `\documentclass{` list common package and class names.
 - With **@ shortcuts** on, `@` followed by a character inserts a symbol: Greek letters (`@a` → `\alpha`, `@G` → `\Gamma`), `@/` → `\frac{}{}`, `@8` → `\infty`, `@<` → `\leq`, `@(` → `\left( \right)` and more; type `@` to see the list. **Custom @ shortcuts** adds or replaces entries with a JSON object such as `{"@R": "\\mathbb{R}", "@v": null}`; `${}` marks a tab stop and `null` removes a shortcut. The shortcuts follow the idea of LaTeX Workshop for VS Code's `@` suggestions.
+
+</details>
+
+<details>
 <summary><strong>Build log messages</strong></summary>
 
 - BibTeX and Biber problems appear in the build log as **BibTeX** or **Biber** errors and warnings, read from the bibliography log (`.blg`). Workshop finds the `.bib` file and, for entry warnings such as an empty field, the entry's line. Click one to open the `.bib` file in Orca's editor.
@@ -156,6 +160,10 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - **Raw TeX log (end)** colours errors and the source line TeX stopped at, warnings, and badboxes.
 - With **Notify about build problems** on, a preview build with errors (or warnings, if chosen) shows a desktop notification with the first message. A build with the same message as the previous one stays quiet, so saving repeatedly while you fix it does not pile up notifications. Proposal and inline-diff builds never notify.
 - To shorten a noisy log, choose which badboxes to list, or hide messages with a regular expression for each tool, such as `Font shape|hyperref: Token not allowed`. Package warnings are matched with their package name in front, as the log shows them. Errors are never hidden, and an invalid expression is ignored with a warning in the log.
+
+</details>
+
+<details>
 <summary><strong>Lint and format</strong></summary>
 
 - Turn on **Lint with ChkTeX** to check the document after each build. ChkTeX reads the saved main document and the files it inputs, and its warnings appear under **Lint** in the build log, with file, line and column. Click one to jump there. A `.chktexrc` beside the main document is read too.
@@ -166,6 +174,10 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Click the agent icon in the Lint heading to have an agent fix the warnings. It uses the same tab as build diagnosis, or asks you to choose an agent the first time. Unlike a diagnosis, the agent edits the source files in the current worktree: it fixes the clear cases, skips false positives and lists what it changed.
 - **Format .tex files on save** lists fixes to apply when you save a `.tex` file in Orca's editor (**Source**): `quotes` turns `"text"` into ``` ``text'' ```, `inline-math` turns `$x$` into `\(x\)`, `display-math` turns `$$x$$` into `\[x\]`, and `tex-fmt` runs [tex-fmt](https://github.com/WGUNDERWOOD/tex-fmt) when it is installed, with its settings from a `tex-fmt.toml` in your project. Comments, verbatim text, `\verb`, URLs, labels and file names are left alone, and a paragraph whose quotes or dollar signs do not pair up is not changed. Quotes are left alone when babel makes `"` a shorthand, as in German.
 - Turn on **Format .bib files on save** to tidy bibliography files when you save them in Orca's editor: one field per line, a two-space indent, lowercase entry types and field names, and values in braces. Comments, `@string`, `@preamble` and `@comment` are kept. The other `.bib` settings add sorting, a field order, aligned `=` signs, quotes instead of braces and `@comment` around repeated keys. A file that cannot be parsed is saved unchanged, and the reason is in the plugin log.
+
+</details>
+
+<details>
 <summary><strong>PDF viewing and source navigation</strong></summary>
 
 - Click **Show in PDF** (the target icon) in the LaTeX Review editor, or press Cmd+Option+J (Ctrl+Alt+J on Windows and Linux), to scroll the browser PDF to the cursor's line and highlight it for a moment. Turn on **Show the cursor in the PDF after each build** to do this after every successful build, from the LaTeX Review tab you used last. While text is selected in the browser PDF, it keeps the current PDF and waits; clear the selection to follow.
@@ -175,6 +187,10 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - **PDF zoom**, **PDF scrolling**, **PDF spreads** and **Open PDF thumbnails** set how the browser PDF first opens. A rebuild keeps the zoom, position, layout, spreads and thumbnails you chose in the viewer.
 - To use another PDF viewer as well, set **External PDF viewer** to its command line, starting with the program's absolute path. **Show in PDF** runs it on a copy of the latest PDF (the same file each time, so the viewer can reload it) with `%PDF%`, `%TEX%`, `%LINE%` and `%PAGE%` replaced. For Skim: `/Applications/Skim.app/Contents/SharedSupport/displayline -r %LINE% %PDF% %TEX%`. `%TEX%` is the file in the build snapshot, as SyncTeX knows it. Clicking in an external viewer does not jump back to Orca.
 - For reading in the dark, set **PDF colors** to **Invert in dark mode** or **Always invert**. Comment highlights keep their colors. Changes apply to an open browser review within a second.
+
+</details>
+
+<details>
 <summary><strong>Hover previews</strong></summary>
 
 - In the LaTeX Review editor, rest the pointer on a reference such as `\ref`, `\eqref` or `\cref` to see the label's number from the last successful build, its file and line, and the source around it. For a label inside an equation, the whole environment is shown. Click the file and line to go there.
@@ -183,6 +199,10 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Labels and `\graphicspath` typed in the open file count before you save. Other files, including `.bib` files, are read from disk.
 - Turn each preview off under **Preview references on hover**, **Preview citations on hover** and **Preview images on hover** in the plugin settings.
 - Turn on **Show colour swatches** to see a small square before xcolor colours: `\definecolor` and `\colorlet`, `\color`, `\textcolor`, `\colorbox` and similar, in the `HTML`, `rgb`, `RGB`, `gray` and `cmyk` models, xcolor's base names and mixes such as `red!30!blue`. Colours defined in the open file are recognised.
+
+</details>
+
+<details>
 <summary><strong>Outline and navigation</strong></summary>
 
 - Click **Outline** in the editor toolbar to show the document's sections, figures and tables, including those in files pulled in with `\input`, `\include`, `\subfile` or `\import`. Numbers come from the last successful build. The section holding the cursor is highlighted.
@@ -191,6 +211,10 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 - Fold arrows in the gutter fold sections, environments and `% region` … `% endregion` blocks. **Cmd-Alt-[** and **Cmd-Alt-]** (Ctrl-Shift-[ and Ctrl-Shift-] on Windows and Linux) fold and unfold at the cursor.
 - **Ctrl-Shift-Cmd-→** (Shift-Alt-→ on Windows and Linux) grows the selection to the enclosing word, brace group, math, environment body, environment and section; **Ctrl-Shift-Cmd-←** (Shift-Alt-←) steps back.
 - The outline and go to definition read saved files, plus the unsaved text of the file you are editing.
+
+</details>
+
+<details>
 <summary><strong>Editing shortcuts</strong></summary>
 
 These work in the LaTeX Review editor only; Orca's built-in editor does not let plugins edit text. Press `Cmd+L` (`Ctrl+L` on Windows and Linux), release, then the second key, with or without `Cmd`/`Ctrl` (`M` and `H` only without, since `Cmd+M` and `Cmd+H` minimise and hide apps on macOS). A second key that isn't listed does nothing. They follow the VS Code LaTeX Workshop extension.
@@ -277,7 +301,7 @@ These work in the LaTeX Review editor only; Orca's built-in editor does not let 
 
 ## What the plugin does on your machine
 
-LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces and opening files. Everything else is listed here:
+LaTeX Workshop is a full-access (`trusted-worker`) plugin: its worker runs as you, outside Orca's permission checks. Orca's permission list covers only what it does through Orca's plugin API: reading its settings, listing workspaces, opening files and, if you turn on **Notify about build problems**, showing notifications. Everything else is listed here:
 
 - **TeX and Git.** It runs your TeX tools (`latexmk`, the engine you chose, `bibtex` or `biber`, or the `bibtex8`, `bibtexu`, `upbibtex` or `pbibtex` a `% !BIB program` comment names, and `latexdiff` for an inline diff) on snapshots of saved files, with shell escape disabled. File names that `latexmk` or XeTeX would run as commands are refused, and project `latexmkrc` and `biber.conf` files are ignored (as is your own `~/.biber.conf`). It runs `git` to snapshot the worktree, build proposal patches and apply accepted edits.
 - **kpsewhich.** For citation completion it runs `kpsewhich` to find a `.bib` file named in the document that is not in the worktree, as TeX would. It reads that file only.
