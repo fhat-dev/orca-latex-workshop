@@ -5,56 +5,56 @@ const VERBATIM_ENVS = [
   'verbatim', 'verbatim\\*', 'Verbatim', 'Verbatim\\*', 'BVerbatim', 'LVerbatim', 'lstlisting',
   'minted', 'comment', 'alltt', 'filecontents', 'filecontents\\*', 'luacode', 'luacode\\*', 'pycode'
 ]
-const BEGIN_VERBATIM = new RegExp(`\\\\begin\\s*\\{(${VERBATIM_ENVS.join('|')})\\}`)
-const INLINE_VERB = /\\(?:verb|lstinline)\*?([^a-zA-Z\s{[*])(.*?)\1/g
-
-/** The index of the first `%` that starts a comment, or -1. */
-export function commentIndex(line) {
-  for (let i = 0; i < line.length; i += 1) {
-    if (line[i] !== '%') continue
-    let slashes = 0
-    for (let j = i - 1; j >= 0 && line[j] === '\\'; j -= 1) slashes += 1
-    if (slashes % 2 === 0) return i
-  }
-  return -1
-}
+// What matters while cleaning a line: an inline verbatim command and its delimiter, the start of a
+// verbatim environment, any other escaped character, or a comment.
+const TOKEN = new RegExp(`\\\\(?:verb|lstinline)\\*?([^a-zA-Z\\s{[*])|\\\\begin\\s*\\{(${VERBATIM_ENVS.join('|')})\\}|\\\\[^]|%`, 'g')
 
 /**
  * Removes comments and blanks verbatim content. Line breaks are kept, so line numbers in the result
- * match the source. Line endings are normalised to `\n`.
+ * match the source. Line endings are normalised to `\n`. Each line is read once from left to right,
+ * so hostile input takes linear time.
  */
 export function cleanTex(text) {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
-  const out = []
   let verbatim = null
-  for (const line of lines) {
-    let result = ''
-    let rest = line
-    for (;;) {
-      if (verbatim) {
-        const end = rest.indexOf(`\\end{${verbatim}}`)
-        if (end < 0) break
-        rest = rest.slice(end)
-        verbatim = null
-        continue
-      }
-      const blanked = rest.replace(INLINE_VERB, (match) => ' '.repeat(match.length))
-      const comment = commentIndex(blanked)
-      const segment = comment < 0 ? blanked : blanked.slice(0, comment)
-      const begin = BEGIN_VERBATIM.exec(segment)
-      if (begin) {
-        const stop = begin.index + begin[0].length
-        result += segment.slice(0, stop)
-        verbatim = begin[1]
-        rest = rest.slice(stop)
-        continue
-      }
-      result += segment
-      break
+  return text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).map((line) => {
+    const parts = []
+    let pos = 0
+    if (verbatim) {
+      pos = line.indexOf(`\\end{${verbatim}}`)
+      if (pos < 0) return ''
+      verbatim = null
     }
-    out.push(result)
-  }
-  return out.join('\n')
+    // The last place of each character, so an unclosed \verb is recognised without a search.
+    let last = null
+    TOKEN.lastIndex = pos
+    for (let match; (match = TOKEN.exec(line));) {
+      const [token, delimiter, environment] = match
+      if (token === '%') return parts.join('') + line.slice(pos, match.index)
+      if (delimiter) {
+        if (!last) {
+          last = new Map()
+          for (let i = match.index; i < line.length; i += 1) last.set(line[i], i)
+        }
+        if (last.get(delimiter) < TOKEN.lastIndex) {
+          // Never closed: the delimiter is ordinary text, and may itself start a comment.
+          TOKEN.lastIndex -= 1
+          continue
+        }
+        const end = line.indexOf(delimiter, TOKEN.lastIndex) + 1
+        parts.push(line.slice(pos, match.index), ' '.repeat(end - match.index))
+        pos = TOKEN.lastIndex = end
+      } else if (environment) {
+        parts.push(line.slice(pos, TOKEN.lastIndex))
+        const end = line.indexOf(`\\end{${environment}}`, TOKEN.lastIndex)
+        if (end < 0) {
+          verbatim = environment
+          return parts.join('')
+        }
+        pos = TOKEN.lastIndex = end
+      }
+    }
+    return parts.join('') + line.slice(pos)
+  }).join('\n')
 }
 
 /** Offsets of each line start, for `lineAt`. */
@@ -184,7 +184,8 @@ export function readCommandName(source, pos) {
 
 /** Collapses whitespace and trims; keeps a value short enough to send to the editor. */
 export function squash(value, limit = 300) {
-  const text = value.replace(/\s+/g, ' ').trim()
+  // Nested groups can hand over the same long text many times; only its start is shown anyway.
+  const text = value.slice(0, limit * 20).replace(/\s+/g, ' ').trim()
   return text.length > limit ? text.slice(0, limit - 1) + '…' : text
 }
 
