@@ -131,7 +131,7 @@
       {
         "key": "indexBibMaxSizeKb",
         "title": "Largest bibliography file to read (KB)",
-        "description": "Bibliography files larger than this are left out of citation completion.",
+        "description": "Bibliography files larger than this are left out of completion, hover previews and go to definition.",
         "type": "integer",
         "default": 2048,
         "minimum": 1,
@@ -158,7 +158,7 @@
       {
         "key": "buildCleanFileTypes",
         "title": "Auxiliary files to clean",
-        "description": "Comma-separated file names, with * and ? wildcards and %DOCFILE% for the main document's name. Cleaning looks in the main document's folder and its subfolders with .tex files, and never removes files Git tracks. Empty uses LaTeX Workshop's list plus chapter .aux files.",
+        "description": "Comma-separated file names, with * and ? wildcards and %DOCFILE% for the main document's name. Cleaning looks in the main document's folder and its subfolders with .tex files, never removes files Git tracks, and doesn't enter submodules. Empty uses LaTeX Workshop's list plus chapter .aux files.",
         "type": "string",
         "default": "",
         "placeholder": "%DOCFILE%.aux, %DOCFILE%.bbl, *.aux",

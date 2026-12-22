@@ -2,7 +2,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isInside } from '../files.mjs'
-import { indexProject } from '../project-index.mjs'
+import { indexSession } from '../index/session-index.mjs'
 import { findTool, runTool } from './find-tool.mjs'
 
 export const STATUS_ITEM = 'word-count'
@@ -61,7 +61,7 @@ async function texFileInside(base, relative) {
  * index), or only the file open in the LaTeX Review editor. Returns null when the root is gone.
  * `files` are `./`-prefixed paths relative to `cwd`, the worktree, so none reads as an option.
  */
-export async function countTarget(document, scope, { index = indexProject, signal } = {}) {
+export async function countTarget(document, scope, { index = indexSession, signal } = {}) {
   const { session, sourceFile } = document
   const base = session.workspace.path
   const asArgument = (relative) => '.' + path.sep + relative
@@ -72,7 +72,7 @@ export async function countTarget(document, scope, { index = indexProject, signa
   const root = await texFileInside(base, session.root)
   if (!root) return null
   const files = [root]
-  const indexed = await index({ root: base, rootFile: session.root, signal }).catch((error) => {
+  const indexed = await index(session).catch((error) => {
     if (signal?.aborted) throw error
     return { files: [] }
   })
