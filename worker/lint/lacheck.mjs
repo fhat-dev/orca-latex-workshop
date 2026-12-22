@@ -24,7 +24,8 @@ export async function runLacheck({ workspace, rootFile, extraDir, signal }) {
   if (!tool.path) return { issues: [], notes: ['LaCheck is not installed. It comes with TeX Live; check the Extra TeX bin folder setting.'] }
   const root = path.resolve(workspace, rootFile)
   const cwd = path.dirname(root)
-  const result = await runTool(tool.path, [path.basename(root)], {
+  // `./` keeps a file name that starts with - from being read as an option.
+  const result = await runTool(tool.path, ['./' + path.basename(root)], {
     cwd, signal, env: { ...process.env, PATH: [...tool.dirs, process.env.PATH ?? ''].join(path.delimiter) }
   })
   if (signal?.aborted) return { issues: [], notes: [] }

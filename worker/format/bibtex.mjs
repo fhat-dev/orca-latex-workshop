@@ -58,6 +58,9 @@ export function parseBibtex(text) {
   const items = []
   let at = 0
   let textStart = 0
+  // Whether a % comes before `scanned` on its line, in the text since the last item.
+  let scanned = 0
+  let commented = false
   const pushText = (end) => {
     if (end > textStart) items.push({ kind: 'text', raw: text.slice(textStart, end) })
   }
@@ -69,8 +72,11 @@ export function parseBibtex(text) {
     const match = header.exec(text)
     // An @ in free text (an e-mail address) is not an entry, and neither is one after % on the
     // same line: an entry someone commented out stays commented out.
-    const lineStart = text.lastIndexOf('\n', next) + 1
-    if (!match || text.slice(lineStart, next).includes('%')) {
+    const between = text.slice(scanned, next)
+    const newline = between.lastIndexOf('\n')
+    commented = (newline < 0 && commented) || between.includes('%', newline + 1)
+    scanned = next
+    if (!match || commented) {
       at = next + 1
       continue
     }
@@ -82,12 +88,12 @@ export function parseBibtex(text) {
     if (lower === 'comment' || lower === 'preamble' || lower === 'string') {
       const end = skipBalanced(text, header.lastIndex - 1, open)
       items.push({ kind: 'raw', type, raw: text.slice(next, end) })
-      at = textStart = end
+      at = textStart = scanned = end
       continue
     }
     const entry = parseEntry(text, header.lastIndex, close)
     items.push({ kind: 'entry', type, ...entry.value, raw: text.slice(next, entry.end) })
-    at = textStart = entry.end
+    at = textStart = scanned = entry.end
   }
   pushText(text.length)
   return items
@@ -266,7 +272,69 @@ function compareBy(sortBy) {
   }
 }
 
+/**
+ * Moves each crossref parent in `groups` (one per key) after its last child: BibTeX only finds a parent that comes later.
+ * Entries in a crossref cycle keep their order at the end.
+ */
+function parentsAfterChildren(groups) {
+  const byKey = new Map(groups.map((group) => [group.entry.key.toLowerCase(), group]))
+  const parentOf = new Map()
+  const waiting = new Map()
+  for (const group of groups) {
+    const key = fieldValue(group.entry, 'crossref').toLowerCase()
+    const parent = key && byKey.get(key)
+    if (!parent || parent === group) continue
+    parentOf.set(group, parent)
+    waiting.set(parent, (waiting.get(parent) ?? 0) + 1)
+  }
+  if (!parentOf.size) return groups
+  const result = new Set()
+  const passed = new Set()
+  for (let group of groups) {
+    passed.add(group)
+    while (group && passed.has(group) && !waiting.get(group)) {
+      result.add(group)
+      const parent = parentOf.get(group)
+      if (parent) waiting.set(parent, waiting.get(parent) - 1)
+      group = parent
+    }
+  }
+  return [...result, ...groups.filter((group) => !result.has(group))]
+}
+
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Text on the line where an item ends (`@book{…} % note`) becomes that item's `after`. When
+ * sorting, text at the top of the file that a blank line separates from the first entry is split
+ * off as `pinned`.
+ */
+function placeText(items, sorting) {
+  const result = []
+  for (const item of items) {
+    const previous = result.at(-1)
+    if (item.kind !== 'text') {
+      result.push(item)
+      continue
+    }
+    let raw = item.raw
+    if (previous) {
+      const end = raw.indexOf('\n')
+      previous.after = (end < 0 ? raw : raw.slice(0, end)).trim()
+      raw = end < 0 ? '' : raw.slice(end)
+    } else if (sorting) {
+      const lines = raw.split('\n')
+      let blank = lines.length - 2
+      while (blank >= 0 && lines[blank].trim()) blank -= 1
+      if (blank > 0) {
+        result.push({ kind: 'text', raw: lines.slice(0, blank + 1).join('\n'), pinned: true })
+        raw = lines.slice(blank + 1).join('\n')
+      }
+    }
+    if (raw.trim()) result.push({ kind: 'text', raw })
+  }
+  return result
+}
 
 /** Formats .bib text. Throws BibParseError when the text cannot be parsed. */
 export function formatBibtex(text, options = DEFAULTS) {
@@ -274,47 +342,60 @@ export function formatBibtex(text, options = DEFAULTS) {
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const source = text.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '')
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
-  const items = parseBibtex(source)
+  const sorting = options.sortBy.length > 0
+  const items = placeText(parseBibtex(source), sorting)
 
   // Each entry carries the free text and @comments just before it, so sorting moves them along.
-  const groups = []
+  let groups = []
   let pending = []
   const head = []
+  // The first entry with a key is the one BibTeX and Biber use, so later ones are the duplicates.
+  // Keys that differ in case are different entries to Biber.
+  const seen = new Set()
   for (const item of items) {
     if (item.kind === 'entry') {
-      groups.push({ entry: item, before: pending })
+      groups.push({ entry: item, before: pending, duplicate: Boolean(item.key) && seen.has(item.key) })
+      seen.add(item.key)
       pending = []
-    } else if (item.kind === 'raw' && item.type.toLowerCase() !== 'comment') {
+    } else if (sorting && (item.pinned || (item.kind === 'raw' && item.type.toLowerCase() !== 'comment'))) {
       // @string and @preamble must stay before the entries that use them.
-      if (options.sortBy.length) head.push(...pending, item)
-      else pending.push(item)
-      if (options.sortBy.length) pending = []
+      head.push(...pending, item)
+      pending = []
     } else {
       pending.push(item)
     }
   }
-  if (options.sortBy.length) {
+  if (sorting) {
     const compare = compareBy(options.sortBy)
-    groups.sort((a, b) => compare(a.entry, b.entry))
+    // Entries that repeat a key stay behind the first one, so the same one keeps being used.
+    const byKey = new Map()
+    for (const group of groups) {
+      const key = group.entry.key.toLowerCase() || group
+      byKey.set(key, [...(byKey.get(key) ?? []), group])
+    }
+    const first = [...byKey.values()].map(([group]) => group).sort((a, b) => compare(a.entry, b.entry))
+    groups = parentsAfterChildren(first).flatMap((group) => byKey.get(group.entry.key.toLowerCase() || group))
   }
 
-  const blocks = []
-  const addText = (raw) => {
-    const trimmed = raw.replace(/^\s*\n|\s+$/g, '')
-    if (trimmed.trim()) blocks.push(trimmed)
+  let result = ''
+  let separator = ''
+  const add = (item, block) => {
+    result += separator + block + (item.after ? ` ${item.after}` : '')
+    separator = '\n\n'
   }
-  const addItem = (item) => item.kind === 'text' ? addText(item.raw) : blocks.push(item.raw.trim())
+  const addItem = (item) => add(item, item.kind === 'text' ? item.raw.trimEnd().replace(/^\s*\n/, '') : item.raw.trim())
   for (const item of head) addItem(item)
-  const seen = new Set()
-  for (const { entry, before } of groups) {
+  for (const { entry, before, duplicate } of groups) {
     for (const item of before) addItem(item)
-    const key = entry.key.toLowerCase()
+    // A comment directly above an entry stays there, which also ties it to the entry when sorting.
+    const above = before.at(-1)
+    if (above?.kind === 'text' && !/\n[ \t]*\n[ \t]*$/.test(above.raw)) separator = '\n'
     const printed = printEntry(entry, options)
-    if (options.duplicates === 'comment' && key && seen.has(key)) blocks.push(`@comment{${printed}}`)
-    else blocks.push(printed)
-    seen.add(key)
+    // BibTeX still reads an @ inside @comment{…}, so the entry goes in without its own, and one
+    // with another @ in it cannot be commented out.
+    const comment = options.duplicates === 'comment' && duplicate && !printed.includes('@', 1)
+    add(entry, comment ? `@comment{${printed.slice(1)}}` : printed)
   }
   for (const item of pending) addItem(item)
-  const result = blocks.join('\n\n')
   return bom + (result ? result + '\n' : '').replace(/\n/g, newline)
 }

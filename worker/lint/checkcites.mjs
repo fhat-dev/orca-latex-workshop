@@ -2,10 +2,14 @@
 // cited, and citations missing from it. Their places come from the project index.
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { searchPaths as searchFolders } from '../build-paths.mjs'
 import { lineLocator, stripTex } from './source-text.mjs'
 import { findTool, runTool } from './tools.mjs'
 
-/** Keys from checkcites' report: { unused: [], undefined: [] }. */
+/**
+ * Keys from checkcites' report: { unused: [], undefined: [] }. checkcites takes the whole line of
+ * a one-line entry as its key, so a cited one is reported as both; such keys are left out.
+ */
 export function parseCheckcites(stdout) {
   const result = { unused: [], undefined: [] }
   let section = null
@@ -15,7 +19,11 @@ export function parseCheckcites(stdout) {
     const match = /^=>\s*([^\s,]+)/.exec(line)
     if (match && section && !result[section].includes(match[1])) result[section].push(match[1])
   }
-  return result
+  const both = new Set(result.unused.filter((key) => result.undefined.includes(key)))
+  return {
+    unused: result.unused.filter((key) => !both.has(key)),
+    undefined: result.undefined.filter((key) => !both.has(key))
+  }
 }
 
 const CITE = /\\[A-Za-z]*(?:cite|bibentry)[A-Za-z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^}]*)\}/g
@@ -39,11 +47,15 @@ export async function findCitations(workspace, index, keys) {
 
 const exists = (file) => stat(file).then((info) => info.isFile(), () => false)
 
-/** Runs checkcites on a successful build's output. `revision` is the build's revision record. */
-export async function runCheckcites({ workspace, revision, index, extraDir, signal }) {
+/**
+ * Runs checkcites on a successful build's output. `revision` is the build's revision record and
+ * `searchPaths` the buildSearchPaths setting.
+ */
+export async function runCheckcites({ workspace, revision, index, extraDir, searchPaths, signal }) {
   if (!revision?.pdf || !revision.root) return { issues: [], notes: [] }
   const output = path.dirname(revision.pdf)
-  const base = path.basename(revision.root).replace(/\.[^.]+$/, '')
+  // The PDF has the build's output name, which -jobname can change.
+  const base = path.basename(revision.pdf).replace(/\.[^.]+$/, '')
   const bcf = path.join(output, base + '.bcf')
   const aux = path.join(output, base + '.aux')
   const biber = await exists(bcf)
@@ -56,17 +68,22 @@ export async function runCheckcites({ workspace, revision, index, extraDir, sign
   const cwd = path.dirname(revision.root)
   const args = biber ? ['--backend', 'biber', bcf] : [aux]
   const result = await runTool(tool.path, args, {
-    cwd, signal, env: { ...process.env, PATH: [...tool.dirs, process.env.PATH ?? ''].join(path.delimiter) }
+    cwd, signal, env: {
+      ...process.env,
+      PATH: [...tool.dirs, process.env.PATH ?? ''].join(path.delimiter),
+      BIBINPUTS: [cwd, ...searchFolders(searchPaths, revision.snapshot ?? cwd).dirs, ''].join(path.delimiter)
+    }
   })
   if (signal?.aborted) return { issues: [], notes: [] }
   if (result.timedOut) return { issues: [], notes: ['checkcites took too long and was stopped.'] }
   const keys = parseCheckcites(result.stdout)
-  if (!keys.unused.length && !keys.undefined.length && result.code !== 0) {
+  if (!keys.unused.length && !keys.undefined.length && result.code !== 0 && !/^=>/m.test(result.stdout)) {
     const detail = (result.stderr || result.stdout).trim().split('\n').pop() || `exit code ${result.code}`
     return { issues: [], notes: [`checkcites failed: ${detail.slice(0, 300)}`] }
   }
-  const cited = await findCitations(workspace, index, keys.undefined)
   const entries = new Map(index.bib.map((entry) => [entry.key, entry]))
+  keys.undefined = keys.undefined.filter((key) => !entries.has(key))
+  const cited = await findCitations(workspace, index, keys.undefined)
   const issue = (key, place, message) => ({
     source: 'checkcites', severity: 'warning', file: place?.file ?? null, line: place?.line ?? null,
     column: null, length: null, code: null, message
