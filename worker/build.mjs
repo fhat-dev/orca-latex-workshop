@@ -7,15 +7,13 @@ import path from 'node:path'
 import { retryClean } from './clean.mjs'
 import { compileDocument, isSafeRoot } from './compile.mjs'
 import { chooseEngine } from './discover.mjs'
-import { runExternalBuild } from './external-build.mjs'
+import { checkBuildFiles, runExternalBuild } from './external-build.mjs'
 import { magicCompileOptions, readMagic } from './magic.mjs'
 import { searchPaths } from './build-paths.mjs'
 import { copySources, isInside } from './files.mjs'
 import { issueFilter } from './log/filter.mjs'
 import { sortIssues } from './logparse.mjs'
 import { detectTools } from './tools.mjs'
-
-let toolchain
 
 export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}, { diffBase, prepare } = {}) {
   const {
@@ -31,15 +29,15 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
   const id = randomUUID()
   const base = path.join(directory, id)
   const snapshot = path.join(base, 'source')
+  const pristine = path.join(base, 'pristine')
   const output = path.join(base, 'output')
   const root = path.join(snapshot, relativeRoot)
   try {
     await mkdir(base, { recursive: true, mode: 0o700 })
     await copySources(source, snapshot)
     if (prepare) await prepare(snapshot)
-    // Inline builds are on demand. Retry discovery after installing latexdiff.
-    if (diffBase || toolchain?.extraDir !== extraDir) toolchain = { extraDir, result: detectTools(extraDir) }
-    const { tools, dirs, tex } = await toolchain.result
+    // Looked up for every build (a few milliseconds), so newly installed tools are used at once.
+    const { tools, dirs, tex } = await detectTools(extraDir)
     const engine = await chooseEngine(root, engineSetting)
     if (diffBase) {
       if (!tools.latexdiff) throw new Error('Install latexdiff or configure the TeX bin folder to use Inline diff.')
@@ -55,6 +53,9 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       })
       await writeFile(root, stdout)
     }
+    // The build and Clean and retry work in `snapshot` and may write there. Proposals are compared
+    // with, and copied from, a source nothing has touched, so this copy takes its place afterwards.
+    await copySources(snapshot, pristine)
     const extra = searchPaths(buildSearchPaths, snapshot)
     const logFilter = issueFilter(settings)
     const magic = buildMagicOptions && !buildExternalCommand.trim() ? await readMagic(root) : null
@@ -69,7 +70,7 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
         shellEscape: false, trustProjectLatexmkrc: false, signal, searchPaths: extra.dirs, keepIssue: logFilter.keep,
         ...magicCompileOptions(magic)
       })
-    const run = await retryClean(await compile(), { snapshotRoot: root, output, settings, signal, compile })
+    const run = await retryClean(await compile(), { pristine, snapshot, root: relativeRoot, output, settings, signal, compile })
     for (const message of [...extra.warnings, ...(magic?.warnings ?? [])].reverse()) run.issues.unshift({ severity: 'warning', file: null, line: null, message })
     const issues = sortIssues([...logFilter.problems, ...run.issues]).slice(0, 100).map((issue) => {
       if (!issue.file) return issue
@@ -83,10 +84,18 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
       await rm(base, { recursive: true, force: true })
       return { issues, durationMs, logTail, error: issues.find((issue) => issue.severity === 'error')?.message ?? 'TeX exited with an error.' }
     }
-    const pdf = await readFile(run.pdfPath)
+    // SyncTeX names files under `snapshot`, so the untouched copy moves to that path. The outputs of
+    // an external command that writes beside the document stay together in the folder it built in.
+    const built = path.join(base, 'built')
+    const moved = (file) => isInside(snapshot, file) ? path.join(built, path.relative(snapshot, file)) : file
+    if (isInside(snapshot, run.pdfPath)) await rename(snapshot, built)
+    else await rm(snapshot, { recursive: true, force: true })
+    await rename(pristine, snapshot)
+    const pdfPath = moved(run.pdfPath)
+    const pdf = await readFile(pdfPath)
     const checksum = createHash('sha256').update(pdf).digest('hex')
-    const synctex = run.synctexPath ?? path.join(output, (magic?.jobname ?? path.basename(relativeRoot, path.extname(relativeRoot))) + '.synctex.gz')
-    return { issues, durationMs, logTail, revision: { id, snapshot, root, pdf: run.pdfPath, checksum, synctex } }
+    const synctex = run.synctexPath ? moved(run.synctexPath) : path.join(output, (magic?.jobname ?? path.basename(relativeRoot, path.extname(relativeRoot))) + '.synctex.gz')
+    return { issues, durationMs, logTail, revision: { id, snapshot, root, pdf: pdfPath, checksum, synctex } }
   } catch (error) {
     await rm(base, { recursive: true, force: true })
     throw error
@@ -110,7 +119,8 @@ async function buildPreview(session, proposal, capture) {
   const baseline = await session.revision(proposal.revision)
   const directory = path.dirname(capture.snapshot)
   const { revision, error } = await buildSnapshot(
-    directory, capture.snapshot, session.root, session.signal, session.settings, { diffBase: baseline.root }
+    directory, capture.snapshot, session.root, session.signal, session.settings,
+    { diffBase: baseline.root, prepare: (snapshot) => checkBuildFiles(session.settings, proposal, baseline.snapshot, snapshot) }
   )
   if (!revision) throw new Error('Could not compile the latexdiff preview. ' + error)
   const pdf = path.join(directory, 'inline.pdf')

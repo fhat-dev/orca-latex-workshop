@@ -48,6 +48,8 @@ export async function copySources(source, destination) {
     errorOnExist: true,
     mode: constants.COPYFILE_FICLONE,
     verbatimSymlinks: true,
+    // make and similar tools compare modification times to find what is out of date.
+    preserveTimestamps: true,
     filter: (file) => snapshotSource(canonical, file)
   })
 }

@@ -141,8 +141,8 @@ process.exit(code === 'fail' ? 2 : 0)`
   await chmod(path.join(source, 'build.sh'), 0o755)
   const custom = await build('./build.sh %OUTDIR%', { buildOutDir: 'out/%DOCFILE%' })
   assert.ok(custom.revision, custom.error)
-  assert.equal(custom.revision.pdf, path.join(custom.revision.snapshot, 'paper', 'out', 'main', 'main.pdf'))
-  assert.equal(custom.revision.synctex, path.join(custom.revision.snapshot, 'paper', 'out', 'main', 'main.synctex.gz'))
+  assert.equal(custom.revision.pdf, path.join(custom.revision.snapshot, '..', 'built', 'paper', 'out', 'main', 'main.pdf'))
+  assert.equal(custom.revision.synctex, path.join(custom.revision.snapshot, '..', 'built', 'paper', 'out', 'main', 'main.synctex.gz'))
   // The command runs from the snapshot root.
   assert.equal(await readFile(custom.revision.pdf, 'utf8'), '%PDF-1.4 ' + custom.revision.snapshot)
 
@@ -468,4 +468,230 @@ test('magic comments keep only job names and options the tool can take safely', 
   assert.equal(parseMagic('% !BIB options = --quiet\n').hasBib, false)
   assert.deepEqual(parseMagic('% !BIB program = bibtexu\n% !BIB options = --terse -M 2\n').bibOptions, ['-M', '2'])
   assert.deepEqual(parseMagic('% !BIB program = bibtex8\n% !BIB options = --min-crossrefs=2 --min_crossrefs=2\n').bibOptions, ['--min_crossrefs=2'])
+})
+
+test('clean keeps files tracked in submodules or under another spelling, and takes the document name literally', async (t) => {
+  const { cleanWorktree } = await import('../worker/clean.mjs')
+  const { git } = await import('../worker/files.mjs')
+  const { readdir } = await import('node:fs/promises')
+  const worktree = await tempDir(t, 'orca-build-clean-names-')
+  const chapters = path.join(worktree, 'chapters')
+  await mkdir(chapters)
+  const write = (names, folder = worktree) => Promise.all(names.map((name) => writeFile(path.join(folder, name), '')))
+  await git(worktree, 'init', '-q')
+  await git(chapters, 'init', '-q')
+  await write(['one.tex', 'main.bbl', 'one.aux'], chapters)
+  await git(chapters, 'add', '-A')
+  await write(['stray.aux'], chapters)
+  // The index has one spelling and the disk another, as after a case-only rename or on macOS.
+  const accented = 're\u0301sume\u0301'
+  await write(['Main.bbl', accented.normalize('NFC') + '.bbl'])
+  await git(worktree, 'add', 'Main.bbl', accented.normalize('NFC') + '.bbl')
+  await rm(path.join(worktree, 'Main.bbl'))
+  await rm(path.join(worktree, accented.normalize('NFC') + '.bbl'))
+  await write(['main.tex', 'main.bbl', 'main.log', accented + '.tex', accented + '.bbl'])
+  const run = async (root) => (await cleanWorktree(worktree, root, '')).removed
+  assert.deepEqual(await run('main.tex'), ['main.log'])
+  assert.deepEqual(await run(accented + '.tex'), [])
+  assert.deepEqual((await readdir(chapters)).filter((name) => name !== '.git').sort(), ['main.bbl', 'one.aux', 'one.tex', 'stray.aux'])
+  // A document that is itself in the nested repository is cleaned by that repository's list.
+  assert.deepEqual(await run(path.join('chapters', 'one.tex')), [path.join('chapters', 'stray.aux')])
+
+  const names = (root) => cleanPatterns('%DOCFILE%.log, %DOCFILE%.t*', root)
+  const { cleanPatterns } = await import('../worker/clean.mjs')
+  assert.ok(!names('*.tex').some((pattern) => pattern.test('other.log')))
+  assert.ok(names('*.tex').some((pattern) => pattern.test('*.log')))
+  assert.ok(names('a?(1).tex').some((pattern) => pattern.test('a?(1).toc')))
+  assert.ok(!names('a?.tex').some((pattern) => pattern.test('ab.log')))
+})
+
+test('an external build reports the log beside the document, and retries only for copied auxiliary files', { skip: process.platform === 'win32' }, async (t) => {
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-external-log-')
+  const source = path.join(directory, 'source')
+  const runs = path.join(directory, 'runs')
+  await mkdir(source)
+  await writeFile(path.join(source, 'main.tex'), '\\documentclass{article}\n')
+  await writeFile(path.join(source, 'build.sh'), `#!/bin/sh\nls >> '${runs}'\necho run >> '${runs}'\necho '\\relax' > main.aux\necho './main.tex:3: Undefined control sequence.' > main.log\nexit 1\n`)
+  await chmod(path.join(source, 'build.sh'), 0o755)
+  const build = async () => {
+    await rm(runs, { force: true })
+    const result = await buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined,
+      { buildExternalCommand: './build.sh', buildCleanAndRetry: true })
+    return { result, output: await readFile(runs, 'utf8') }
+  }
+  const first = await build()
+  assert.ok(first.result.issues.some(({ file, line }) => file === 'main.tex' && line === 3), JSON.stringify(first.result.issues))
+  assert.equal(first.output.match(/^run$/gm).length, 1)
+  await writeFile(path.join(source, 'main.toc'), '')
+  const second = await build()
+  assert.equal(second.output.match(/^run$/gm).length, 2)
+  assert.match(second.result.issues.find(({ severity }) => severity === 'info').message, /without 1 auxiliary file /)
+  // The second run starts from a clean copy, without what the first one wrote.
+  assert.doesNotMatch(second.output.split('run\n')[1], /main\.(?:aux|log|toc)/)
+})
+
+test('an external build reports BibTeX and Biber problems and honours their exclusions', { skip: process.platform === 'win32' }, async (t) => {
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-external-bib-')
+  const source = path.join(directory, 'source')
+  await mkdir(path.join(source, 'paper'), { recursive: true })
+  await writeFile(path.join(source, 'paper', 'main.tex'), '\\documentclass{article}\n')
+  await writeFile(path.join(source, 'paper', 'main.blg'), "I couldn't open stale file\n")
+  await writeFile(path.join(source, 'paper', 'refs.bib'), '@article{k,\n}\n')
+  await writeFile(path.join(source, 'build.sh'), `#!/bin/sh\nprintf '%%PDF' > "$1/main.pdf"\ncat "blg-$2" > "$1/main.blg"\n`)
+  await chmod(path.join(source, 'build.sh'), 0o755)
+  await writeFile(path.join(source, 'blg-bibtex'), 'Database file #1: refs.bib\nWarning--empty journal in k\n')
+  await writeFile(path.join(source, 'blg-biber'), "[0] Config.pm:328> INFO - This is Biber 2.21\n[1] bibtex.pm:1> INFO - Found BibTeX data source 'refs.bib'\n[2] Biber.pm:1> WARN - Datamodel: article entry 'k' (refs.bib): Missing field\n")
+  const build = async (tool, settings) => {
+    const { revision, error, issues } = await buildSnapshot(path.join(directory, 'builds'), source, path.join('paper', 'main.tex'), undefined,
+      { buildExternalCommand: `./build.sh %OUTDIR% ${tool}`, ...settings })
+    assert.ok(revision, error)
+    return issues.map(({ severity, file, line, source: from }) => [severity, file, line, from])
+  }
+  const bib = path.join('paper', 'refs.bib')
+  assert.deepEqual(await build('bibtex'), [['warning', bib, 1, 'bibtex']])
+  assert.deepEqual(await build('biber'), [['warning', bib, 1, 'biber']])
+  assert.deepEqual(await build('bibtex', { logBibtexExclude: '^empty' }), [])
+  assert.deepEqual(await build('biber', { logBiberExclude: '^Datamodel' }), [])
+})
+
+test('build copies keep modification times, so make rebuilds what is out of date', { skip: process.platform === 'win32' }, async (t) => {
+  const { copySources } = await import('../worker/files.mjs')
+  const { stat, utimes } = await import('node:fs/promises')
+  const directory = await tempDir(t, 'orca-build-times-')
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'gen.tex'), 'old')
+  await writeFile(path.join(source, 'data.txt'), 'new')
+  await utimes(path.join(source, 'gen.tex'), 1_600_000_000, 1_600_000_000)
+  await copySources(source, path.join(directory, 'copy'))
+  assert.equal((await stat(path.join(directory, 'copy', 'gen.tex'))).mtimeMs, 1_600_000_000_000)
+})
+
+for (const program of ['bibtex8', 'bibtexu', 'bibtex']) {
+  test(`${program} warnings, or a document that cites nothing yet, do not fail the build`, async (t) => {
+    const { detectTools } = await import('../worker/tools.mjs')
+    const { tools } = await detectTools()
+    if (!tools.pdflatex || !tools[program]) return t.skip(`pdfLaTeX and ${program} required`)
+    const { buildSnapshot } = await import('../worker/build.mjs')
+    const directory = await tempDir(t, 'orca-build-bibexit-')
+    const source = path.join(directory, 'source')
+    await mkdir(source)
+    await writeFile(path.join(source, 'refs.bib'), '@article{k,author={A},title={T},journal={J}}\n')
+    const build = async (body, settings) => {
+      await writeFile(path.join(source, 'main.tex'), `% !BIB program = ${program}\n\\documentclass{article}\\begin{document}Hi ${body}\\end{document}\n`)
+      return buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined, { engine: 'pdflatex', buildMagicOptions: true, ...settings })
+    }
+    const warned = await build('\\cite{k}\\bibliographystyle{plain}\\bibliography{refs}')
+    assert.ok(warned.revision, warned.error)
+    assert.ok(warned.issues.some(({ message }) => /empty year/.test(message)))
+    const uncited = [{}, ...(tools.latexmk && program === 'bibtex' ? [{ buildMagicOptions: false }] : [])]
+    for (const settings of uncited) {
+      const result = await build('\\bibliographystyle{plain}\\bibliography{refs}', settings)
+      assert.ok(result.revision, result.error)
+      assert.ok(result.issues.some(({ severity, message }) => severity === 'warning' && /no \\citation commands/.test(message)))
+    }
+    // A real BibTeX error still fails.
+    assert.equal((await build('\\cite{k}\\bibliographystyle{no-such-style}\\bibliography{refs}')).revision, undefined)
+  })
+}
+
+test('biblatex without citations builds', async (t) => {
+  const { detectTools } = await import('../worker/tools.mjs')
+  const { tools } = await detectTools()
+  if (!tools.pdflatex || !tools.biber) return t.skip('pdfLaTeX and Biber required')
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-biber-nocite-')
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'refs.bib'), '@book{k,title={T}}\n')
+  await writeFile(path.join(source, 'main.tex'), '\\documentclass{article}\\usepackage{biblatex}\\addbibresource{refs.bib}\\begin{document}Hi\\printbibliography\\end{document}\n')
+  for (const useLatexmk of [true, false]) {
+    const { revision, error } = await buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined, { engine: 'pdflatex', useLatexmk })
+    assert.ok(revision, error)
+  }
+})
+
+test('stopping does not wait for a process that left the group', { skip: process.platform === 'win32' }, async (t) => {
+  const { run } = await import('../worker/compile.mjs')
+  const directory = await tempDir(t, 'orca-build-escaped-')
+  const pidFile = path.join(directory, 'pid')
+  // The grandchild has its own process group and keeps the output pipes open.
+  const script = `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'inherit' })
+require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(child.pid)); setTimeout(() => {}, 60000)`
+  const controller = new AbortController()
+  const running = run(process.execPath, ['-e', script], { cwd: directory, env: process.env, signal: controller.signal })
+  const pid = Number(await waitFor(() => readFile(pidFile, 'utf8').catch(() => '')))
+  t.after(() => { try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ } })
+  controller.abort()
+  const result = await Promise.race([running, delay(10_000, null, { ref: false })])
+  assert.ok(result, 'run() still waits for the escaped process')
+  assert.equal(result.timedOut, false)
+  assert.ok(alive(pid))
+})
+
+test('a stop between passes and a latexmk timeout both fail with the right result', { skip: process.platform === 'win32' }, async (t) => {
+  const { compileDocument } = await import('../worker/compile.mjs')
+  const directory = await tempDir(t, 'orca-build-passes-')
+  const root = path.join(directory, 'main.tex')
+  await writeFile(root, '')
+  const bin = await fakeBin(directory, {
+    pdflatex: `for a in "$@"; do case $a in -output-directory=*) out="\${a#*=}";; esac; done
+printf '%%PDF' > "$out/main.pdf"; echo 'Rerun to get cross-references right' > "$out/main.log"`,
+    latexmk: 'sleep 30'
+  })
+  const tools = { pdflatex: path.join(bin, 'pdflatex'), latexmk: path.join(bin, 'latexmk') }
+  const options = { root, engine: 'pdflatex', tools, tex: {}, searchDirs: [], outDir: path.join(directory, 'out'), shellEscape: false }
+  // Aborted exactly when the second pass is about to start.
+  let checks = 0
+  const signal = { get aborted() { return ++checks > 2 }, addEventListener() {}, removeEventListener() {} }
+  const stopped = await compileDocument({ ...options, useLatexmk: false, signal })
+  assert.ok(stopped.produced)
+  assert.deepEqual(stopped.steps.map(({ code }) => code), [0, -1])
+
+  const slow = await compileDocument({ ...options, useLatexmk: true, stepTimeoutMs: 300 })
+  assert.match(slow.issues[0].message, /^latexmk took longer than 0\.3 s/)
+})
+
+test('tools installed after the first build are used by the next one', { skip: process.platform === 'win32' }, async (t) => {
+  const { buildSnapshot } = await import('../worker/build.mjs')
+  const directory = await tempDir(t, 'orca-build-install-')
+  const calls = path.join(directory, 'calls')
+  const script = (name) => `echo ${name} >> '${calls}'
+for a in "$@"; do case $a in -output-directory=*|-outdir=*) out="\${a#*=}";; esac; done
+printf '%%PDF' > "$out/main.pdf"`
+  const source = path.join(directory, 'source')
+  await mkdir(source)
+  await writeFile(path.join(source, 'main.tex'), '\\documentclass{article}\n')
+  const bin = await fakeBin(directory, { latexmk: script('first') })
+  const build = () => buildSnapshot(path.join(directory, 'builds'), source, 'main.tex', undefined, { engine: 'pdflatex', texBinDir: bin, useLatexmk: false })
+  await build()
+  await fakeBin(directory, { pdflatex: script('installed') })
+  assert.ok((await build()).revision)
+  assert.match(await readFile(calls, 'utf8'), /^installed$/m)
+})
+
+test('install advice names the packages that hold upBibTeX and pBibTeX', async () => {
+  const { findRequirements } = await import('../worker/requirements.mjs')
+  const advice = async (tool) => (await findRequirements({ log: '', steps: [{ tool, missing: true }], tools: {},
+    tex: { kind: 'texlive', userWritable: true }, system: { os: 'linux', family: 'debian', name: 'Debian' } }))[0].install[0]
+  assert.equal(await advice('upbibtex'), 'tlmgr install uptex')
+  assert.equal(await advice('pbibtex'), 'tlmgr install ptex')
+  assert.equal(await advice('bibtex8'), 'tlmgr install bibtex8')
+})
+
+test('Stop build works again once its request is answered', async (t) => {
+  const { setupBuildControls } = await import('../editor/features/build-controls.js')
+  const button = () => ({ hidden: false, disabled: false, focus() {}, addEventListener(_type, listener) { this.click = listener } })
+  const [stop, compile, clean] = [button(), button(), button()]
+  globalThis.document = { activeElement: null }
+  globalThis.orca = { plugin: { request: async () => ({ stopped: true }) } }
+  t.after(() => { delete globalThis.document; delete globalThis.orca })
+  const controls = setupBuildControls({ stop, compile, clean, cleanStatus: {}, key: () => 'key', onError: assert.fail })
+  controls.render('building')
+  await stop.click()
+  // The next build started before the editor saw this one end.
+  controls.render('building')
+  assert.equal(stop.disabled, false)
 })

@@ -107,7 +107,8 @@ function tlmgr(tex, system) {
 }
 
 // tlmgr names: the TeX Live package that holds each engine or tool.
-const TLMGR_TOOL = { xelatex: 'xetex', lualatex: 'luatex', pdflatex: 'pdftex', bibtex: 'bibtex', biber: 'biber', latexmk: 'latexmk' }
+const TLMGR_TOOL = { xelatex: 'xetex', lualatex: 'luatex', pdflatex: 'pdftex', bibtex: 'bibtex', biber: 'biber', latexmk: 'latexmk',
+  upbibtex: 'uptex', pbibtex: 'ptex' }
 
 /** How to add one engine or tool to the TeX that is installed. */
 function toolInstall(system, tex, tool) {
