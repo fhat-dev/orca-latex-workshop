@@ -2,11 +2,14 @@
 // `complete(before, after, data, extra)` finds what the cursor is completing in the current line
 // and returns `{ from, to, options, filter, extend }` with offsets relative to the start of
 // `before`. `to` is always the cursor, since CodeMirror filters on the text from `from` to `to`;
-// `extend` is how many characters after the cursor an accepted option also replaces.
+// `extend` is how many characters after the cursor an accepted option also replaces, unless the
+// option has its own `extend`. Text after the cursor that is not part of the name or argument being
+// completed is never replaced.
 // Options are plain objects; `snippet` marks a CodeMirror snippet template.
+import { beginHasEnd } from './latex-structure.js'
 import { AT_SHORTCUTS, CLASS_PACKAGES, CLASSES, COMMANDS, ENVIRONMENTS, PACKAGE_IMPLIES, PACKAGES } from './latex-data.js'
 
-const CITE = /\\([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
+const CITE = /\\(?!(?:set)?citestyle|citereset)([a-zA-Z]*cite[a-zA-Z]*|nocite|bibentry)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)$/i
 const PATH = /\\(input|include|subfile|includeonly|includestandalone|includegraphics|includepdf|bibliography|addbibresource|addglobalbib)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 const PATH_KINDS = {
   input: 'tex', include: 'tex', subfile: 'tex', includeonly: 'tex', includestandalone: 'tex',
@@ -26,7 +29,7 @@ const AT = /(?<![\\@a-zA-Z0-9])@([^\s@]{0,3}|@)$/
 const CLOSERS = { '(': ')', '[': ']', '{': '}' }
 const GLOSSARY = /\\([gG]ls(?:pl|text|plural|first|desc|symbol|name|disp|link)?|GLS(?:pl)?|[aA]cr(?:short|long|full)(?:pl)?|[aA]c[sflp]?p?)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 const PACKAGE = /\\(usepackage|RequirePackage|documentclass)(?:\[[^\]]*\])?\{([^{}]*)$/
-const REF = /\\([a-zA-Z]*ref|[cC]ref(?:range)?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
+const REF = /\\([a-zA-Z]*ref|[cC](?:page)?refrange(?:\*?\{[^{}]*\})?|labelc(?:page)?ref)\*?(?:\[[^\]]*\])?\{([^{}]*)$/
 
 /** Labels defined in unsaved editor text, so a label typed a moment ago can be referenced. */
 export function bufferLabels(text) {
@@ -86,6 +89,21 @@ export function shortAuthors(authors) {
   return `${last(names[0])} et al.`
 }
 
+// Folding every field of a large bibliography on each keystroke is slow, and an entry never changes:
+// a new index has new entry objects.
+const foldedEntries = new WeakMap()
+
+function foldedEntry(entry, fields, field) {
+  const wanted = fields.join()
+  let folded = foldedEntries.get(entry)
+  if (folded?.wanted !== wanted) {
+    // Search words hold no spaces, so none can match across two fields.
+    folded = { wanted, key: fold(entry.key), text: fields.map((name) => fold(field(entry, name))).join('\n') }
+    foldedEntries.set(entry, folded)
+  }
+  return folded
+}
+
 function citeOptions(data, query, taken) {
   const fields = data?.settings?.citationFields ?? ['author', 'year', 'title']
   const tokens = fold(query).split(/\s+/).filter(Boolean)
@@ -94,11 +112,10 @@ function citeOptions(data, query, taken) {
   const field = (entry, name) => entry.fields[name] ?? (name === 'year' ? entry.fields.date?.slice(0, 4) : undefined)
   for (const [order, entry] of (data?.bib ?? []).entries()) {
     if (taken.has(entry.key)) continue
-    const key = fold(entry.key)
-    const values = fields.map((name) => fold(field(entry, name)))
+    const { key, text } = foldedEntry(entry, fields, field)
     let score = 0
     for (const token of tokens) {
-      const points = key.startsWith(token) ? 3 : key.includes(token) ? 2 : values.some((value) => value.includes(token)) ? 1 : 0
+      const points = key.startsWith(token) ? 3 : key.includes(token) ? 2 : text.includes(token) ? 1 : 0
       if (!points) {
         score = -1
         break
@@ -261,7 +278,51 @@ export function atShortcuts(custom) {
 
 const shortcutCache = { custom: undefined, shortcuts: null }
 
-function atOptions(data, query) {
+/** `text`, with a space when a command name at its end would run into a letter that follows. */
+function separated(text, after) {
+  return /\\[a-zA-Z]+$/.test(text) && /^[a-zA-Z]/.test(after) ? text + ' ' : text
+}
+
+/** Fits command options to the text after the cursor: `typed` is the name so far, without its `\`. */
+function fitCommands(options, typed, after) {
+  // Inside a name such as \sec|tion, replace the rest too. In `\al|x` the `x` is separate text.
+  const rest = typed.endsWith('*') ? '' : /^[a-zA-Z]*/.exec(after)[0]
+  const whole = '\\' + typed + rest
+  const known = rest !== '' && options.some(({ label }) => label === whole)
+  const hasArgument = /^\*?(?:\[|\s*\{)/
+  const editing = hasArgument.test(after.slice(rest.length))
+  const extend = known ? rest.length : 0
+  if (!rest && !editing && after[0] !== '*') return { extend, options }
+  return {
+    extend,
+    options: options.map((option) => {
+      const { label, snippet, restart, ...plain } = option
+      let taken = known || (typed && editing && label.startsWith(whole)) ? rest.length : 0
+      if (label.endsWith('*') && taken === rest.length && after[taken] === '*') taken += 1
+      const following = after.slice(taken)
+      const own = taken === extend ? {} : { extend: taken }
+      // The command already has its arguments: insert only the name.
+      if (hasArgument.test(following)) return { label, ...plain, ...own }
+      const text = separated(snippet ?? label, following)
+      if (text === (snippet ?? label)) return { ...option, ...own }
+      return snippet ? { ...option, ...own, snippet: text } : { ...option, ...own, apply: text }
+    })
+  }
+}
+
+/**
+ * Fits the options for an argument to the rest of the item after the cursor, up to its `,` or `}`.
+ * In a comma list, a space after the cursor starts the next item, unless the whole is a known name.
+ */
+function fitArgument(options, typed, after, list) {
+  const item = /^([^{},\\%#]*)[,}]/.exec(after)?.[1].trimEnd()
+  if (!item) return { extend: 0, options }
+  const word = /^\S*/.exec(item)[0]
+  if (!list || word === item || options.some(({ label }) => label === typed + item)) return { extend: item.length, options }
+  return { extend: word.length, options: options.map((option) => ({ ...option, apply: option.label + ',' })) }
+}
+
+function atOptions(data, query, after) {
   if (shortcutCache.custom !== data.settings.atShortcutsCustom) {
     shortcutCache.custom = data.settings.atShortcutsCustom
     shortcutCache.shortcuts = atShortcuts(shortcutCache.custom)
@@ -271,7 +332,7 @@ function atOptions(data, query) {
     .map(([key, template]) => ({
       label: '@' + key, type: 'constant',
       detail: template.replace(/\$\{[^}]*\}/g, '').replace(/\\([{}])/g, '$1'),
-      snippet: template
+      snippet: separated(template, after)
     }))
 }
 
@@ -283,53 +344,65 @@ function lastItem(argument, end) {
   return { from: end - item.length + lead, query: item.trimStart() }
 }
 
-/** True when the cursor is inside a `%` comment: a `%` not escaped by an odd run of backslashes. */
+/**
+ * True when the cursor is inside a `%` comment: a `%` not escaped by an odd run of backslashes, nor
+ * in a URL or `\verb`.
+ */
 export function inComment(before) {
+  before = before.replace(/\\(?:url|path|nolinkurl|href)\s*\{[^{}]*\}?|\\verb\*?([^\sA-Za-z*]).*?(?:\1|$)/g, (raw, _, at) =>
+    /(?:^|[^\\])(?:\\\\)*%/.test(before.slice(0, at)) ? raw : '')
   return /(?:^|[^\\])(?:\\\\)*%/.test(before)
 }
 
 export function complete(before, after, data, extra = {}) {
-  if (inComment(before)) return null
+  const at = data?.settings?.atShortcuts ? AT.exec(before) : null
+  // `@%` is a shortcut, not the start of a comment.
+  if (inComment(at ? before.slice(0, at.index) : before)) return null
   const cite = CITE.exec(before)
   if (cite) {
     const { from, query } = lastItem(cite[2], before.length)
     const taken = new Set(cite[2].split(',').slice(0, -1).map((key) => key.trim()))
     // Every typed word must match the key or a configured field, so do our own filtering.
-    return { from, to: before.length, options: citeOptions(data, query, taken), filter: false }
+    return { from, to: before.length, filter: false, ...fitArgument(citeOptions(data, query, taken), query, after, true) }
   }
   const environment = ENVIRONMENT.exec(before)
   if (environment) {
-    const closing = after.startsWith('}')
-    // Editing the name of an existing \begin{…}: insert only the name.
-    if (environment[1] === 'begin' && after.slice(closing ? 1 : 0).trim()) {
-      const options = environmentOptions(data, 'end', true, {}).map(({ label, type, detail }) => ({ label, type, detail }))
-      return { from: before.length - environment[2].length, to: before.length, options }
+    const [matched, command, typed] = environment
+    const from = before.length - typed.length
+    const rest = /^([a-zA-Z*@]*)\}/.exec(after)
+    const nameLength = rest?.[1].length ?? 0
+    const following = after.slice(rest?.[0].length ?? 0)
+    // Editing the name of an existing \begin{…}, or several names at once: insert only the name.
+    const existing = extra.nameOnly || (command === 'begin' && (following.trim() !== '' ||
+      (extra.around && beginHasEnd(extra.around().before.slice(0, -matched.length), following + extra.around().after.slice(after.length)))))
+    if (existing) {
+      const options = environmentOptions(data, 'end', true, command === 'end' ? extra : {})
+        .map(({ label, type, detail, boost }) => ({ label, type, detail, ...(boost ? { boost } : {}) }))
+      return { from, to: before.length, extend: nameLength, options }
     }
     return {
-      from: before.length - environment[2].length,
+      from,
       to: before.length,
-      extend: closing ? 1 : 0,
-      options: environmentOptions(data, environment[1], false, extra)
+      extend: rest?.[0].length ?? 0,
+      options: environmentOptions(data, command, false, extra)
     }
   }
   const file = PATH.exec(before)
   if (file) {
-    const from = LISTS.has(file[1]) ? lastItem(file[2], before.length).from : before.length - file[2].length
-    return { from, to: before.length, options: pathOptions(data, file[1]) }
+    const list = LISTS.has(file[1])
+    const { from, query } = list ? lastItem(file[2], before.length) : { from: before.length - file[2].length, query: file[2] }
+    return { from, to: before.length, ...fitArgument(pathOptions(data, file[1]), query, after, list) }
   }
   const command = COMMAND.exec(before)
   if (command) {
-    // Inside a word such as \sec|tion, replace the rest of the name too.
-    const rest = /^[a-zA-Z]*/.exec(after)[0]
-    return { from: before.length - command[1].length - 1, to: before.length, extend: rest.length, options: commandOptions(data) }
+    return { from: before.length - command[1].length - 1, to: before.length, ...fitCommands(commandOptions(data), command[1], after) }
   }
-  const at = data?.settings?.atShortcuts ? AT.exec(before) : null
   if (at) {
     const query = at[1]
     const closer = CLOSERS[query.at(-1)]
     return {
       from: before.length - query.length - 1, to: before.length, filter: false,
-      extend: closer && after.startsWith(closer) ? 1 : 0, options: atOptions(data, query)
+      extend: closer && after.startsWith(closer) ? 1 : 0, options: atOptions(data, query, after)
     }
   }
   const glossary = GLOSSARY.exec(before)
@@ -337,18 +410,19 @@ export function complete(before, after, data, extra = {}) {
     const options = (data?.glossary ?? []).map(({ name, text, description }) => ({
       label: name, type: 'variable', detail: text === name ? undefined : text, info: description || undefined
     }))
-    return { from: before.length - glossary[2].length, to: before.length, options }
+    return { from: before.length - glossary[2].length, to: before.length, ...fitArgument(options, glossary[2], after, false) }
   }
   const pkg = PACKAGE.exec(before)
   if (pkg) {
     const names = pkg[1] === 'documentclass' ? CLASSES : [...new Set([...(data?.packages ?? []), ...PACKAGES])]
-    const { from } = lastItem(pkg[2], before.length)
-    return { from, to: before.length, options: names.map((name) => ({ label: name, type: 'namespace' })) }
+    const { from, query } = lastItem(pkg[2], before.length)
+    const options = names.map((name) => ({ label: name, type: 'namespace' }))
+    return { from, to: before.length, ...fitArgument(options, query, after, true) }
   }
   const ref = REF.exec(before)
   if (ref && ref[1] !== 'href') {
-    const { from } = lastItem(ref[2], before.length)
-    return { from, to: before.length, options: refOptions(data, extra) }
+    const { from, query } = lastItem(ref[2], before.length)
+    return { from, to: before.length, ...fitArgument(refOptions(data, extra), query, after, true) }
   }
   return null
 }

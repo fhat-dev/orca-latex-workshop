@@ -16,7 +16,7 @@ function isProjectTex(file) {
 function row({ source, severity, file, line, column, code, message }, open) {
   const item = document.createElement('li')
   item.dataset.severity = severity === 'error' ? 'error' : 'warning'
-  const clickable = Number.isSafeInteger(line) && line > 0 && isProjectTex(file) && /\.tex$/i.test(file)
+  const clickable = Number.isSafeInteger(line) && line > 0 && isProjectTex(file)
   const content = document.createElement(clickable ? 'button' : 'div')
   content.className = 'issue-content'
   const heading = document.createElement('span')

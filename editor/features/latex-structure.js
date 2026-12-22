@@ -1,9 +1,9 @@
 // LaTeX structure scanner for the LaTeX Review editor. Pure text in, plain objects out: no
 // CodeMirror, so other editor features and node tests can use it directly.
 //
-// It is a lexer, not a parser: it skips comments, escaped characters, `\verb` and the bodies of
-// verbatim-like environments, then reports environment delimiters, display math, braces, dollar
-// signs and command names with their offsets.
+// It is a lexer, not a parser: it skips comments, escaped characters, `\verb`, inline code, URLs and
+// the bodies of verbatim-like environments, then reports environment delimiters, display math,
+// braces, dollar signs and command names with their offsets.
 
 export const VERBATIM = new Set([
   'verbatim', 'verbatim*', 'Verbatim', 'Verbatim*', 'BVerbatim', 'LVerbatim', 'lstlisting',
@@ -23,6 +23,30 @@ const TEXT_IN_MATH = new Set([
 ])
 
 export const SECTION_LEVELS = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph']
+
+// Commands whose argument is not LaTeX: `%`, `$` and braces mean nothing in it.
+const INLINE_CODE = new Set(['lstinline', 'mintinline'])
+const URL_COMMANDS = new Set(['url', 'path', 'nolinkurl', 'href'])
+
+/** Offset after the raw argument of `name` starting at `index`, or -1 when it has none on this line. */
+function rawArgumentEnd(text, index, name) {
+  const newline = text.indexOf('\n', index)
+  const line = text.slice(index, newline === -1 ? text.length : newline)
+  const options = name === 'mintinline' ? /^\s*(?:\[[^\]]*\]\s*)?\{[^{}]*\}/.exec(line) : /^\s*(?:\[[^\]]*\]\s*)?/.exec(line)
+  if (!options) return -1
+  const at = options[0].length
+  if (line[at] === '{') {
+    let depth = 0
+    for (let k = at; k < line.length; k += 1) {
+      if (line[k] === '{') depth += 1
+      else if (line[k] === '}' && --depth === 0) return index + k + 1
+    }
+    return -1
+  }
+  if (!INLINE_CODE.has(name) || !line[at] || /[\s\w]/.test(line[at])) return -1
+  const close = line.indexOf(line[at], at + 1)
+  return close === -1 ? -1 : index + close + 1
+}
 
 const isLetter = (code) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 64
 
@@ -83,6 +107,13 @@ export function lexLatex(text, limit = text.length) {
       }
       i = j
       continue
+    }
+    if (INLINE_CODE.has(name) || URL_COMMANDS.has(name)) {
+      const after = rawArgumentEnd(text, j, name)
+      if (after !== -1) {
+        i = after
+        continue
+      }
     }
     if (name === 'begin' || name === 'end') {
       let k = j
@@ -145,14 +176,49 @@ export function enclosingPairs(pairs, pos, { inclusive = true } = {}) {
   })
 }
 
-/** Whether offset `pos` is in math mode. */
-export function mathModeAt(text, pos) {
-  const stack = [{ math: false }]
+/**
+ * Whether the `\begin{` ending `before` already has its own `\end`, given the text after the cursor.
+ * An `\end` that closes an environment opened earlier does not count, whatever the names are: the
+ * name at the cursor may be half typed.
+ */
+export function beginHasEnd(before, after) {
+  const unmatched = (text) => {
+    const open = []
+    const ends = []
+    for (const { type, name } of lexLatex(text)) {
+      if (type === 'begin') open.push(name)
+      if (type !== 'end') continue
+      const at = open.lastIndexOf(name)
+      if (at === -1) ends.push(name)
+      else open.length = at
+    }
+    return { open, ends }
+  }
+  const { ends } = unmatched(after)
+  if (!ends.length) return false
+  const outer = unmatched(before).open
+  const at = outer.lastIndexOf(ends[0])
+  return at === -1 || ends.length > at + 1
+}
+
+// `$…$`, `$$…$$` and `\(…\)` cannot span a blank line, so an unclosed one ends there.
+const PARAGRAPH_MATH = new Set(['dollar', 'dollars', 'inlineClose'])
+
+/** The offset of the `$`, `\[`, `\begin{equation}`… that puts `pos` in math mode, or null in text. */
+export function mathStartAt(text, pos) {
+  const stack = [{ math: null }]
   const top = () => stack[stack.length - 1]
   const tokens = lexLatex(text, pos)
+  let scanned = 0
+  const endParagraph = (to) => {
+    const open = stack.findIndex(({ closer }) => PARAGRAPH_MATH.has(closer))
+    if (open !== -1 && /\n[ \t]*\n/.test(text.slice(scanned, to))) stack.length = open
+    scanned = to
+  }
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index]
     if (token.to > pos) break
+    endParagraph(token.from)
     const current = top()
     switch (token.type) {
       case 'dollar':
@@ -161,7 +227,7 @@ export function mathModeAt(text, pos) {
       case 'displayOpen': {
         const closer = { dollar: 'dollar', dollars: 'dollars', inlineOpen: 'inlineClose', displayOpen: 'displayClose' }[token.type]
         if (current.closer === token.type && (token.type === 'dollar' || token.type === 'dollars')) stack.pop()
-        else if (!current.math) stack.push({ math: true, closer })
+        else if (current.math === null) stack.push({ math: token.from, closer })
         break
       }
       case 'inlineClose':
@@ -169,16 +235,16 @@ export function mathModeAt(text, pos) {
         if (current.closer === token.type) stack.pop()
         break
       case 'begin':
-        if (MATH_ENVIRONMENTS.has(token.name)) stack.push({ math: true, closer: 'end', name: token.name })
+        if (MATH_ENVIRONMENTS.has(token.name)) stack.push({ math: token.from, closer: 'end', name: token.name })
         break
       case 'end':
         if (current.closer === 'end' && current.name === token.name) stack.pop()
         break
       case 'cmd': {
         const following = tokens[index + 1]
-        if (current.math && TEXT_IN_MATH.has(token.name) && following?.type === 'lbrace' &&
+        if (current.math !== null && TEXT_IN_MATH.has(token.name) && following?.type === 'lbrace' &&
             /^\s*$/.test(text.slice(token.to, following.from))) {
-          stack.push({ math: false, closer: 'rbrace' })
+          stack.push({ math: null, closer: 'rbrace' })
           index += 1
         }
         break
@@ -186,16 +252,25 @@ export function mathModeAt(text, pos) {
       case 'lbrace':
         stack.push({ math: current.math, closer: 'rbrace' })
         break
-      case 'rbrace':
-        if (current.closer === 'rbrace') stack.pop()
+      case 'rbrace': {
+        // A group also ends math left open in it, as in the column type `>{$}c<{$}`.
+        const group = stack.findLastIndex(({ closer }) => closer === 'rbrace')
+        if (group !== -1) stack.length = group
         break
+      }
     }
   }
+  endParagraph(pos)
   return top().math
 }
 
+/** Whether offset `pos` is in math mode. */
+export function mathModeAt(text, pos) {
+  return mathStartAt(text, pos) !== null
+}
+
 /** Sectioning commands: `{ level, name, star, from, to }`, `level` 0 for `\part` to 6 for `\subparagraph`. */
-const DEFINITIONS = new Set(['renewcommand', 'newcommand', 'providecommand', 'let', 'def', 'gdef', 'edef', 'xdef', 'DeclareRobustCommand', 'RenewDocumentCommand', 'NewDocumentCommand', 'ProvideDocumentCommand'])
+const DEFINITIONS = new Set(['renewcommand', 'newcommand', 'providecommand', 'let', 'def', 'gdef', 'edef', 'xdef', 'DeclareRobustCommand', 'RenewDocumentCommand', 'NewDocumentCommand', 'ProvideDocumentCommand', 'titlespacing', 'titleformat'])
 
 export function sectionHeadings(text) {
   const tokens = lexLatex(text)
@@ -208,7 +283,7 @@ export function sectionHeadings(text) {
     const following = tokens[index + 1]
     if (previous?.type === 'lbrace' && following?.type === 'rbrace' &&
         !text.slice(previous.to, token.from).trim() && !text.slice(token.to, following.from).trim()) return []
-    if (previous?.type === 'cmd' && DEFINITIONS.has(previous.name) && !text.slice(previous.to, token.from).trim()) return []
+    if (previous?.type === 'cmd' && DEFINITIONS.has(previous.name) && /^\*?\s*$/.test(text.slice(previous.to, token.from))) return []
     return [{ level, name: token.name, star: text[token.to] === '*', from: token.from, to: token.to }]
   })
 }

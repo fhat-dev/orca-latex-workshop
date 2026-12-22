@@ -25,18 +25,16 @@ export function editSettings(values = {}) {
   return settings
 }
 
-// Second strokes that Orca or macOS may take for themselves when pressed with Cmd (quit, hide,
-// minimise): bound only without the modifier.
-const PLAIN_ONLY = new Set(['q', 'h', 'm'])
+// LaTeX Workshop's prefix is Mod-l, which Orca takes for its right sidebar before this frame sees
+// it. `;` is the key beside it, and neither Orca nor CodeMirror binds it on any platform.
+const PREFIX = 'Mod-;'
 
-/** `Mod-l <key>` and `Mod-l Mod-<key>`, like LaTeX Workshop's `Cmd/Ctrl+L` chords. */
+/**
+ * `PREFIX`, released, then `key` alone. Orca also intercepts many Mod keys, so the second stroke has
+ * no modifier. CodeMirror names Shift with a letter by its capital: `W`, not `Shift-w`.
+ */
 export function chord(key, run) {
-  const parts = key.split('-')
-  const base = parts.pop() || '-'
-  const modifiers = parts.join('-')
-  const keys = [`Mod-l ${key}`]
-  if (!PLAIN_ONLY.has(base.toLowerCase())) keys.push(`Mod-l ${modifiers ? modifiers + '-' : ''}Mod-${base}`)
-  return keys.map((stroke) => ({ key: stroke, run, preventDefault: true }))
+  return { key: `${PREFIX} ${key}`, run, preventDefault: true }
 }
 
 /** Key bindings for `settings` (already normalised by `editSettings`). */
@@ -45,19 +43,19 @@ export function editingBindings(settings, { context = () => ({}), notify = () =>
   if (settings.editItemOnEnter) bindings.push({ key: 'Enter', run: commands.continueItem })
   if (settings.editShortcuts) {
     bindings.push(
-      ...chord('Enter', commands.insertItem),
-      ...chord('x', commands.closeEnvironment),
-      ...chord('j', commands.jumpToPair),
-      ...chord('w', commands.wrapInCommand),
-      ...chord('Shift-w', commands.wrapInEnvironment),
-      ...chord('m', commands.toggleEquation(settings.editEquationEnvironment)),
-      ...chord('a', commands.selectEnvironment),
-      ...chord('h', commands.selectSection),
-      ...chord('[', commands.shiftSections(-1)),
-      ...chord(']', commands.shiftSections(1)),
-      ...chord('d', commands.selectEnvironmentNames),
-      ...chord('o', commands.insertRootComment(context, notify)),
-      ...Object.entries(commands.FONT_KEYS).flatMap(([key, [text, math]]) => chord(key, commands.toggleFont(text, math)))
+      chord('Enter', commands.insertItem),
+      chord('x', commands.closeEnvironment),
+      chord('j', commands.jumpToPair),
+      chord('w', commands.wrapInCommand),
+      chord('W', commands.wrapInEnvironment),
+      chord('m', commands.toggleEquation(settings.editEquationEnvironment)),
+      chord('a', commands.selectEnvironment),
+      chord('h', commands.selectSection),
+      chord('[', commands.shiftSections(-1)),
+      chord(']', commands.shiftSections(1)),
+      chord('d', commands.selectEnvironmentNames),
+      chord('o', commands.insertRootComment(context, notify)),
+      ...Object.entries(commands.FONT_KEYS).map(([key, [text, math]]) => chord(key, commands.toggleFont(text, math)))
     )
   }
   return bindings

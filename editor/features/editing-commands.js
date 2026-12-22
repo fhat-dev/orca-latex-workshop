@@ -5,7 +5,7 @@
 // src/locate/pair.ts, src/extras/section.ts), adapted to CodeMirror.
 
 import { EditorSelection, indentUnit } from '../vendor/codemirror.mjs'
-import { documentEnd, enclosingPairs, mathModeAt, pairEnvironments, SECTION_LEVELS, sectionHeadings, VERBATIM } from './latex-structure.js'
+import { documentEnd, enclosingPairs, lexLatex, mathStartAt, pairEnvironments, SECTION_LEVELS, sectionHeadings, VERBATIM } from './latex-structure.js'
 
 const leadingSpace = (text) => /^\s*/.exec(text)[0]
 
@@ -87,8 +87,8 @@ export function openEnvironmentAt(pairs, pos) {
 }
 
 /**
- * Close the innermost open environment at each cursor with its `\end{…}` (or `\]`). When both
- * the `\begin` and the cursor have only whitespace before them on their lines, the `\end` gets
+ * Close the innermost open environment at each cursor, or after each selection, with its `\end{…}`
+ * (or `\]`). When both the `\begin` and the cursor have only whitespace before them on their lines, the `\end` gets
  * the `\begin` line's indentation, as in LaTeX Workshop.
  */
 export function closeEnvironment({ state, dispatch }) {
@@ -97,18 +97,19 @@ export function closeEnvironment({ state, dispatch }) {
   let closed = false
   const done = new Set()
   const spec = state.changeByRange((range) => {
-    const pair = openEnvironmentAt(pairs, range.from)
+    const pos = range.to
+    const pair = openEnvironmentAt(pairs, pos)
     if (!pair || done.has(pair)) return { range }
     done.add(pair)
     closed = true
     const beginLine = state.doc.lineAt(pair.open.from)
     const beginIndent = state.sliceDoc(beginLine.from, pair.open.from)
-    const line = state.doc.lineAt(range.from)
-    const before = state.sliceDoc(line.from, range.from)
+    const line = state.doc.lineAt(pos)
+    const before = state.sliceDoc(line.from, pos)
     const aligned = !beginIndent.trim() && !before.trim()
-    const from = aligned ? line.from : range.from
+    const from = aligned ? line.from : pos
     const insert = textOf(state, (aligned ? beginIndent : '') + closerOf(pair))
-    return { changes: { from, to: range.to, insert }, range: EditorSelection.cursor(from + insert.length) }
+    return { changes: { from, to: pos, insert }, range: EditorSelection.cursor(from + insert.length) }
   })
   if (!closed) return false
   dispatch(state.update(spec, { scrollIntoView: true, userEvent: 'input' }))
@@ -214,38 +215,37 @@ export function wrapInEnvironment({ state, dispatch }) {
 // Fonts
 
 const SEARCH_LIMIT = 20_000
-const escaped = (text, index) => {
-  let count = 0
-  while (index - count - 1 >= 0 && text[index - count - 1] === '\\') count += 1
-  return count % 2 === 1
-}
-
-/** The index of the `}` matching the `{` at `open`, or -1. */
-export function matchingBrace(text, open) {
+/** The `}` token matching the `{` token at index `open` of `tokens` (from `lexLatex`), or null. */
+export function matchingBrace(tokens, open) {
   let depth = 0
-  const end = Math.min(text.length, open + SEARCH_LIMIT)
-  for (let index = open; index < end; index += 1) {
-    const ch = text[index]
-    if ((ch !== '{' && ch !== '}') || escaped(text, index)) continue
-    depth += ch === '{' ? 1 : -1
-    if (depth === 0) return index
+  for (let index = open; index < tokens.length && tokens[index].from - tokens[open].from <= SEARCH_LIMIT; index += 1) {
+    const { type } = tokens[index]
+    if (type === 'lbrace') depth += 1
+    else if (type === 'rbrace' && --depth === 0) return tokens[index]
   }
-  return -1
+  return null
 }
 
 /** The innermost `\name{…}` around `pos`: `{ from, to, argFrom, argTo }`, or null. */
-export function commandAround(text, name, pos) {
-  const needle = `\\${name}{`
-  let at = text.lastIndexOf(needle, pos - 1)
-  while (at !== -1 && pos - at <= SEARCH_LIMIT) {
-    const argFrom = at + needle.length
-    if (!escaped(text, at) && argFrom <= pos) {
-      const close = matchingBrace(text, argFrom - 1)
-      if (close >= pos) return { from: at, to: close + 1, argFrom, argTo: close }
-    }
-    at = at === 0 ? -1 : text.lastIndexOf(needle, at - 1)
+export function commandAround(tokens, name, pos) {
+  for (let index = tokens.length - 2; index >= 0; index -= 1) {
+    const command = tokens[index]
+    const open = tokens[index + 1]
+    if (command.type !== 'cmd' || command.name !== name || open.type !== 'lbrace' || open.from !== command.to || open.to > pos) continue
+    if (pos - open.to > SEARCH_LIMIT) return null
+    const close = matchingBrace(tokens, index + 1)
+    if (close && close.from >= pos) return { from: command.from, to: close.to, argFrom: open.to, argTo: close.from }
   }
   return null
+}
+
+/** The tokens of the comment around `pos` (from `lexLatex`, which skips comments), or none. */
+function commentTokens(state, pos) {
+  const line = state.doc.lineAt(pos)
+  const start = /^(?:[^\\%]|\\.)*%/.exec(line.text)?.[0].length
+  if (start === undefined || pos < line.from + start) return []
+  const offset = line.from + start
+  return lexLatex(line.text.slice(start)).map((token) => ({ ...token, from: token.from + offset, to: token.to + offset }))
 }
 
 /**
@@ -258,13 +258,19 @@ export function toggleFont(text, math = text) {
   return ({ state, dispatch }) => {
     if (state.readOnly) return false
     const doc = state.doc.toString()
+    const tokens = lexLatex(doc)
     dispatch(state.update(state.changeByRange((range) => {
-      const name = mathModeAt(doc, range.from) ? math : text
+      const mathStart = mathStartAt(doc, range.from)
+      const name = mathStart !== null ? math : text
       const names = [...new Set([name, text, math])]
       if (range.empty) {
         for (const candidate of names) {
-          const around = commandAround(doc, candidate, range.head)
+          const around = commandAround(tokens, candidate, range.head) ??
+            commandAround(commentTokens(state, range.head), candidate, range.head)
           if (!around) continue
+          // `\textbf{… $x$ …}` is not what makes `x` bold, nor `\mathbf{\text{x}}`: insert the
+          // command for this mode instead.
+          if ((mathStart !== null || candidate !== text) && mathStartAt(doc, around.from) !== mathStart) continue
           // Delete `\name{` and `}` rather than replacing the whole command: when several cursors
           // sit in the same command, changeByRange maps the repeated deletions to nothing.
           return {
@@ -276,14 +282,15 @@ export function toggleFont(text, math = text) {
         return { changes: { from: range.from, insert: head + '}' }, range: EditorSelection.cursor(range.from + head.length) }
       }
       const selected = doc.slice(range.from, range.to)
-      for (const candidate of names) {
-        const head = `\\${candidate}{`
-        if (selected.startsWith(head) && matchingBrace(selected, head.length - 1) === selected.length - 1) {
-          const inner = selected.slice(head.length, -1)
-          return {
-            changes: { from: range.from, to: range.to, insert: inner },
-            range: EditorSelection.range(range.from, range.from + inner.length)
-          }
+      const inside = lexLatex(selected)
+      const [command, open] = inside
+      // Without a match the last `}` is in a comment, as after wrapping a selection that ends in one.
+      const closed = () => (matchingBrace(inside, 1)?.to ?? (selected.endsWith('}') && selected.length)) === selected.length
+      if (command?.type === 'cmd' && command.from === 0 && names.includes(command.name) &&
+          open?.type === 'lbrace' && open.from === command.to && closed()) {
+        return {
+          changes: [{ from: range.from, to: range.from + open.to }, { from: range.to - 1, to: range.to }],
+          range: EditorSelection.range(range.from, range.to - open.to - 1)
         }
       }
       const head = `\\${name}{`
@@ -296,7 +303,7 @@ export function toggleFont(text, math = text) {
   }
 }
 
-/** Second key → [text command, math command], following LaTeX Workshop's `Cmd/Ctrl+L` keys. */
+/** Second key → [text command, math command], following LaTeX Workshop's `Cmd/Ctrl+L` second keys. */
 export const FONT_KEYS = Object.freeze({
   b: ['textbf', 'mathbf'],
   i: ['textit', 'mathit'],
@@ -309,7 +316,7 @@ export const FONT_KEYS = Object.freeze({
   n: ['textnormal', 'textnormal'],
   6: ['textsuperscript', 'textsuperscript'],
   '-': ['textsubscript', 'textsubscript'],
-  'Shift-b': ['mathbb', 'mathbb']
+  B: ['mathbb', 'mathbb']
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -412,13 +419,11 @@ export function shiftSections(step) {
     if (state.readOnly) return false
     const headings = sectionHeadings(state.doc.toString())
     const changes = []
-    const seen = new Set()
-    for (const range of state.selection.ranges) {
-      const from = state.doc.lineAt(range.from).from
-      const to = state.doc.lineAt(range.to).to
+    for (const block of selectedLineBlocks(state)) {
+      const { from } = state.doc.line(block.from)
+      const { to } = state.doc.line(block.to)
       for (const heading of headings) {
-        if (heading.from < from || heading.from > to || seen.has(heading.from)) continue
-        seen.add(heading.from)
+        if (heading.from < from || heading.from > to) continue
         const level = heading.level + step
         // Shift all or nothing, so a mixed selection keeps its relative levels.
         if (level < 0 || level >= SECTION_LEVELS.length) return false
@@ -487,6 +492,8 @@ export function insertRootComment(context, notify = () => {}) {
     }
     const folder = normal(sourceFile).split('/').slice(0, -1).join('/')
     const comment = `% !TEX root = ${relativePath(folder, root)}`
+    // Keep a byte order mark first in the file.
+    const start = state.sliceDoc(0, 1) === '\uFEFF' ? 1 : 0
     for (let number = 1; number <= Math.min(ROOT_SEARCH_LINES, state.doc.lines); number += 1) {
       const line = state.doc.line(number)
       if (!MAGIC_ROOT.test(line.text)) continue
@@ -494,10 +501,10 @@ export function insertRootComment(context, notify = () => {}) {
         notify('This file already names its main document.')
         return true
       }
-      dispatch(state.update({ changes: { from: line.from, to: line.to, insert: comment }, scrollIntoView: true, userEvent: 'input' }))
+      dispatch(state.update({ changes: { from: Math.max(line.from, start), to: line.to, insert: comment }, scrollIntoView: true, userEvent: 'input' }))
       return true
     }
-    dispatch(state.update({ changes: { from: 0, insert: textOf(state, comment + '\n') }, userEvent: 'input' }))
+    dispatch(state.update({ changes: { from: start, insert: textOf(state, comment + '\n') }, userEvent: 'input' }))
     return true
   }
 }
