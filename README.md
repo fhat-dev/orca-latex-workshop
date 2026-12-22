@@ -106,9 +106,9 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Show colour swatches | Off | Draws a small square before xcolor colours |
 | Show figures and tables in the outline | On | Lists figures and tables under their sections in the outline |
 | Fold sections and environments | On | Shows fold arrows for sections, environments and `% region` blocks in LaTeX Review |
-| LaTeX editing shortcuts | On | `Cmd+L` (`Ctrl+L`) chords in the LaTeX Review editor; see **Editing shortcuts** below |
+| LaTeX editing shortcuts | On | `Cmd+;` (`Ctrl+;`) chords in the LaTeX Review editor; see **Editing shortcuts** below |
 | Continue lists on Enter | Off | Enter at the end of an `\item` line starts a new `\item`; on an empty `\item` it ends the list |
-| Display math toggle | `equation*` | The environment `Cmd+L M` turns `\[…\]` into: `equation*` (unnumbered) or `equation` (numbered) |
+| Display math toggle | `equation*` | The environment `Cmd+; M` turns `\[…\]` into: `equation*` (unnumbered) or `equation` (numbered) |
 | Word count in status bar | Off | Shows the `texcount` word count of the document open in the LaTeX Review editor |
 | Word count scope | Project | Project counts the main document with its `\input` and `\include` files; File counts only the open file |
 | Word count interval | 10 s | Counts at most this often |
@@ -217,29 +217,29 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 <details>
 <summary><strong>Editing shortcuts</strong></summary>
 
-These work in the LaTeX Review editor only; Orca's built-in editor does not let plugins edit text. Press `Cmd+L` (`Ctrl+L` on Windows and Linux), release, then the second key, with or without `Cmd`/`Ctrl` (`M` and `H` only without, since `Cmd+M` and `Cmd+H` minimise and hide apps on macOS). A second key that isn't listed does nothing. They follow the VS Code LaTeX Workshop extension.
+These work in the LaTeX Review editor only; Orca's built-in editor does not let plugins edit text. Press `Cmd+;` (`Ctrl+;` on Windows and Linux), release, then press the second key on its own. They follow the VS Code LaTeX Workshop extension, whose `Cmd+L` prefix Orca uses for its right sidebar.
 
 | Keys | Action |
 | --- | --- |
-| `Cmd+L Enter` | Insert `\item` on a new line |
-| `Cmd+L X` | Close the innermost open environment with its `\end{…}` (or `\]`) |
-| `Cmd+L J` | Jump between a `\begin{…}` and its `\end{…}` (or `\[` and `\]`); elsewhere, to the enclosing `\begin` |
-| `Cmd+L W` | Wrap the selection in a command, `\{…}`, with the cursor where the name goes |
-| `Cmd+L Shift+W` | Wrap the selected lines in an environment; type the name once for both `\begin{}` and `\end{}`, then press Escape |
-| `Cmd+L B`, `I`, `U`, `E`, `R`, `T`, `S`, `C`, `N` | Toggle `\textbf`, `\textit`, `\underline`, `\emph`, `\textrm`, `\texttt`, `\textsl`, `\textsc`, `\textnormal` |
-| `Cmd+L 6`, `Cmd+L -` | Toggle `\textsuperscript`, `\textsubscript` |
-| `Cmd+L B`, `I`, `R`, `T`, `S`, `C` in math | Toggle `\mathbf`, `\mathit`, `\mathrm`, `\mathtt`, `\mathsf`, `\mathcal` |
-| `Cmd+L Shift+B` | Toggle `\mathbb` |
-| `Cmd+L M` | Toggle the display math around the cursor between `\[…\]` and `equation*` (see **Display math toggle**); `equation` and `displaymath` also become `\[…\]` |
-| `Cmd+L A` | Select the content of the environment around the cursor; press again for the whole environment, then the enclosing one |
-| `Cmd+L H` | Select the section around the cursor, from its heading to the next heading of the same or a higher level; press again for the enclosing section |
-| `Cmd+L [`, `Cmd+L ]` | Promote or demote the sectioning commands on the selected lines (`\part` … `\subparagraph`), keeping `*` and short titles; nothing changes if one is already at `\part` or `\subparagraph` |
-| `Cmd+L D` | Select the names in both `\begin{…}` and `\end{…}` of the environment around the cursor, to rename them together |
-| `Cmd+L O` | Add `% !TEX root = …` pointing to the review's main document at the top of this file, or update the one there |
+| `Cmd+; Enter` | Insert `\item` on a new line |
+| `Cmd+; X` | Close the innermost open environment with its `\end{…}` (or `\]`) after the cursor or selection; selected text is kept |
+| `Cmd+; J` | Jump between a `\begin{…}` and its `\end{…}` (or `\[` and `\]`); elsewhere, to the enclosing `\begin` |
+| `Cmd+; W` | Wrap the selection in a command, `\{…}`, with the cursor where the name goes |
+| `Cmd+; Shift+W` | Wrap the selected lines in an environment; type the name once for both `\begin{}` and `\end{}`, then press Escape |
+| `Cmd+; B`, `I`, `U`, `E`, `R`, `T`, `S`, `C`, `N` | Toggle `\textbf`, `\textit`, `\underline`, `\emph`, `\textrm`, `\texttt`, `\textsl`, `\textsc`, `\textnormal` |
+| `Cmd+; 6`, `Cmd+; -` | Toggle `\textsuperscript`, `\textsubscript` |
+| `Cmd+; B`, `I`, `R`, `T`, `S`, `C` in math | Toggle `\mathbf`, `\mathit`, `\mathrm`, `\mathtt`, `\mathsf`, `\mathcal` |
+| `Cmd+; Shift+B` | Toggle `\mathbb` |
+| `Cmd+; M` | Toggle the display math around the cursor between `\[…\]` and `equation*` (see **Display math toggle**); `equation` and `displaymath` also become `\[…\]` |
+| `Cmd+; A` | Select the content of the environment around the cursor; press again for the whole environment, then the enclosing one |
+| `Cmd+; H` | Select the section around the cursor, from its heading to the next heading of the same or a higher level; press again for the enclosing section |
+| `Cmd+; [`, `Cmd+; ]` | Promote or demote the sectioning commands on the selected lines (`\part` … `\subparagraph`), keeping `*` and short titles; nothing changes if one is already at `\part` or `\subparagraph` |
+| `Cmd+; D` | Select the names in both `\begin{…}` and `\end{…}` of the environment around the cursor, to rename them together |
+| `Cmd+; O` | Add `% !TEX root = …` pointing to the review's main document at the top of this file, or update the one there |
 
 - With **Continue lists on Enter** on, Enter at the end of an `\item` line adds the next `\item` (`\item[]` after a description item). Enter on an empty `\item` removes it, ending the list. An open completion list still takes Enter first.
 - Font keys wrap the selection, or unwrap it when it already is that command. With no selection they unwrap the command around the cursor, or insert an empty one. Inside `\text{…}` in math they use the text commands.
-- Turn **LaTeX editing shortcuts** off if another tool needs `Cmd+L` in the editor.
+- Turn **LaTeX editing shortcuts** off if another tool needs `Cmd+;` in the editor.
 
 </details>
 
