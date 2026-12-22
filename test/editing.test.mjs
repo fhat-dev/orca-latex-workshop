@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFile } from 'node:fs/promises'
 import { basicSetup, EditorSelection, EditorState, indentUnit, keymap } from '../editor/vendor/codemirror.mjs'
 import * as commands from '../editor/features/editing-commands.js'
 import { lexLatex, mathModeAt, pairEnvironments, sectionHeadings } from '../editor/features/latex-structure.js'
+import { renderLint } from '../editor/features/lint-log.js'
+import { replacementChanges } from '../editor/features/external-replace.js'
+import { mountMathSymbols, symbolInsertion } from '../editor/features/math-symbols.js'
 import { chord, editingBindings, editSettings, EDIT_DEFAULTS, latexEditing } from '../editor/features/editing.js'
 
 // Documents in these tests mark the cursor with `|` and a selection with `«…»` (anchor first).
@@ -75,17 +79,15 @@ test('insert item starts a new item line or fills a blank one', () => {
   assert.equal(run(commands.insertItem, 'Some «text»'), 'Some \n\\item |')
 })
 
-test('editing settings default to today\'s Enter and add Cmd/Ctrl+L chords', () => {
+test('editing settings default to today\'s Enter and add Cmd/Ctrl+; chords', () => {
   assert.deepEqual(editSettings({}), EDIT_DEFAULTS)
   assert.deepEqual(editSettings({ editItemOnEnter: 'yes', editShortcuts: false }), { ...EDIT_DEFAULTS, editShortcuts: false })
   const keys = (values) => editingBindings(editSettings(values)).map(({ key }) => key)
   assert.ok(!keys({}).includes('Enter'))
   assert.ok(keys({ editItemOnEnter: true }).includes('Enter'))
-  assert.ok(keys({}).includes('Mod-l Mod-Enter'))
+  assert.ok(keys({}).includes('Mod-; Enter'))
   assert.deepEqual(keys({ editShortcuts: false }), [])
-  assert.deepEqual(chord('Shift-w', () => true).map(({ key }) => key), ['Mod-l Shift-w', 'Mod-l Shift-Mod-w'])
-  assert.deepEqual(chord('-', () => true).map(({ key }) => key), ['Mod-l -', 'Mod-l Mod--'])
-  assert.deepEqual(chord('q', () => true).map(({ key }) => key), ['Mod-l q'])
+  assert.equal(chord('-', () => true).key, 'Mod-; -')
 })
 
 test('the scanner skips comments, escapes, line-break spacing and verbatim', () => {
@@ -177,8 +179,9 @@ test('font keys wrap, unwrap and insert, choosing math commands in math', () => 
 test('every font key has a binding', () => {
   const keys = editingBindings(editSettings({})).map(({ key }) => key)
   assert.equal(new Set(keys).size, keys.length, 'no key is bound twice')
-  assert.ok(keys.every((key) => key === 'Enter' || key.startsWith('Mod-l ')), 'plain Mod-l stays a chord prefix')
-  for (const key of ['Mod-l Mod-b', 'Mod-l b', 'Mod-l Mod--', 'Mod-l Mod-6', 'Mod-l Shift-Mod-b']) assert.ok(keys.includes(key), key)
+  // Orca takes many Mod keys, and CodeMirror looks Shift+B up as `B`, so second strokes are plain keys.
+  for (const key of keys) assert.match(key, /^Mod-; (?:Enter|[A-Za-z0-9[\]-])$/)
+  for (const key of ['Mod-; b', 'Mod-; -', 'Mod-; 6', 'Mod-; B', 'Mod-; W']) assert.ok(keys.includes(key), key)
 })
 
 test('toggle equation switches between \\[ \\] and an equation environment', () => {
@@ -305,4 +308,147 @@ test('review round 2: touching selections and grouped headings', () => {
   assert.equal(run(bold, 'x \\textbf{a|b|c} y \\textbf{d|}'), 'x a|b|c y d|')
   assert.equal(run(commands.shiftSections(-1), '{\\subsection{A}}|'), '{\\section{A}}|')
   assert.equal(sectionHeadings('\\renewcommand{\\section}{x}{\\section{A}}').length, 1)
+})
+
+test('promote and demote leave the heading after a whole-line selection alone', () => {
+  let state = stateOf('\\section{A}\na|\n\\section{B}\nb\n')
+  const dispatch = (tr) => { state = tr.state }
+  commands.selectSection({ state, dispatch })
+  commands.shiftSections(1)({ state, dispatch })
+  assert.equal(state.sliceDoc(), '\\subsection{A}\na\n\\section{B}\nb\n')
+  assert.equal(run(commands.shiftSections(1), '\\titlespacing\\section{0pt}{1em}{1em}|'), null)
+  assert.equal(run(commands.shiftSections(1), '\\titlespacing*\\section{0pt}{1em}{1em}|'), null)
+})
+
+test('math does not leak out of groups, inline code or paragraphs', () => {
+  const bold = commands.toggleFont('textbf', 'mathbf')
+  const plain = (before) => assert.equal(run(bold, before + 'Plain «word»'), before + 'Plain «\\textbf{word}»', before)
+  plain('\\begin{tabular}{>{$}c<{$}}x\\end{tabular} ')
+  plain('\\lstinline!$x! ')
+  plain('\\lstinline[language=C]{a$b} ')
+  plain('\\mintinline[x=1]{perl}!$x! ')
+  plain('\\url{a%20$b} ')
+  plain('costs 5$ only\n  \n')
+  plain('\\(x\n\n')
+  // Line breaks alone do not end math, and a blank line in display math is only an edit in progress.
+  assert.equal(run(bold, '$a\n% note\n«b»$'), '$a\n% note\n«\\mathbf{b}»$')
+  assert.equal(run(bold, '\\[ a\n\n«b» \\]'), '\\[ a\n\n«\\mathbf{b}» \\]')
+  assert.equal(run(bold, '${«b»}$'), '${«\\mathbf{b}»}$')
+})
+
+test('close environment keeps the selected text', () => {
+  assert.equal(run(commands.closeEnvironment, '\\begin{itemize}\n«  \\item keep me»\n'), '\\begin{itemize}\n  \\item keep me\\end{itemize}|\n')
+  assert.equal(run(commands.closeEnvironment, '\\begin{itemize}\n«  \\item keep me\n»'), '\\begin{itemize}\n  \\item keep me\n\\end{itemize}|')
+  assert.equal(run(commands.closeEnvironment, '\\begin{center}\nSome «words» here'), '\\begin{center}\nSome words\\end{center}| here')
+})
+
+test('font keys change only the command in the same math or text', () => {
+  const bold = commands.toggleFont('textbf', 'mathbf')
+  assert.equal(run(bold, '\\textbf{Theorem: $x = y|$ holds}'), '\\textbf{Theorem: $x = y\\mathbf{|}$ holds}')
+  assert.equal(run(bold, '$\\mathbf{\\text{a|}}$'), '$\\mathbf{\\text{a\\textbf{|}}}$')
+  assert.equal(run(bold, '$\\textbf{a|}$'), '$a|$')
+  assert.equal(run(bold, '$\\mathbf{{x}|}$'), '${x}|$')
+})
+
+test('font keys ignore braces and commands in comments, code and URLs', () => {
+  const bold = commands.toggleFont('textbf', 'mathbf')
+  assert.equal(run(bold, '\\textbf{a| % :-}\n b}'), 'a| % :-}\n b')
+  assert.equal(run(bold, '% \\textbf{old\ntext| more }'), '% \\textbf{old\ntext\\textbf{|} more }')
+  assert.equal(run(bold, '«\\textbf{a % :-}\n b}»'), '«a % :-}\n b»')
+  assert.equal(run(bold, '\\textbf{a| \\url{x%20y}}'), 'a| \\url{x%20y}')
+  // Within a comment, and around a selection that ends in one, pressing the keys twice still undoes them.
+  for (const input of ['% a| b', '% «a» b', '«a % b»']) assert.equal(run(bold, run(bold, input)), input)
+  let state = stateOf('«\\textbf{a\nb}»', { lineBreak: '\r\n' })
+  bold({ state, dispatch: (tr) => { state = tr.state } })
+  assert.equal(state.sliceDoc(), 'a\r\nb')
+})
+
+test('the root comment goes after a byte order mark', () => {
+  const insert = commands.insertRootComment(() => ({ root: 'main.tex', sourceFile: 'a/b.tex' }))
+  assert.equal(run(insert, '\uFEFF\\section{A}|'), '\uFEFF% !TEX root = ../main.tex\n\\section{A}|')
+  assert.equal(run(insert, '\uFEFF% !TEX root = x.tex\nA|'), '\uFEFF% !TEX root = ../main.tex\nA|')
+})
+
+test('a symbol around a multi-line selection fits CRLF files', () => {
+  const state = stateOf('«a\nb\nc»d', { lineBreak: '\r\n' })
+  const next = state.update(symbolInsertion(state, '\\sqrt{¦}')).state
+  assert.equal(next.sliceDoc(), '\\sqrt{a\r\nb\r\nc}d')
+  assert.equal(marked(next), '\\sqrt{a\nb\nc|}d')
+})
+
+test('an external replacement leaves the cursor and unchanged text alone', () => {
+  const apply = (input, next, lineBreak = '\n') => {
+    const state = stateOf(input, { lineBreak })
+    const changes = replacementChanges(state.doc.toString(), next)
+    return state.update({ changes: changes.map((change) => ({ ...change, insert: commands.textOf(state, change.insert) })) }).state
+  }
+  const next = '\\section{A}\n\nSome ``quoted\'\' words here\n  \\item x\nend\n'
+  assert.equal(marked(apply('\\section{A}\nSome "quoted" wo|rds here\n\\item x\nend  \n', next)), next.replace('words', 'wo|rds'))
+  assert.equal(marked(apply('\ta\n\tb|b\n\tc\n', '  a\n  bb\n  c\n', '\r\n')), '  a\n  b|b\n  c\n')
+  assert.deepEqual(replacementChanges('a\nb\nc\n', 'a\nc\n'), [{ from: 2, to: 4, insert: '' }])
+  let seed = 7
+  const random = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n
+  const text = () => Array.from({ length: random(12) }, () => ['a', 'b ', ' ', '\n', '\n', 'word', '😀', '{'][random(8)]).join('')
+  for (let round = 0; round < 3000; round += 1) {
+    const [from, to] = [text(), text()]
+    assert.equal(EditorState.create({ doc: from }).update({ changes: replacementChanges(from, to) }).state.doc.toString(), to)
+  }
+  // Past the edit limit the text is still right, and edits stay on their lines when no line was added.
+  const long = (word, extra = '') => Array.from({ length: 4000 }, (_, index) => word + index).join('\n') + extra
+  const state = EditorState.create({ doc: long('a') })
+  for (const after of [long('b'), long('b', '\nmore')]) {
+    assert.equal(state.update({ changes: replacementChanges(long('a'), after) }).state.doc.toString(), after)
+  }
+  assert.equal(replacementChanges(long('a'), long('b')).length, 4000)
+})
+
+/** Just enough of an element for the palette and the lint list. */
+class FakeElement {
+  constructor(tag) { Object.assign(this, { tag, children: [], dataset: {}, listeners: {}, parts: {}, hidden: false }) }
+  append(...nodes) { this.children.push(...nodes) }
+  replaceChildren(...nodes) { this.children = nodes }
+  before(node) { this.previous = node }
+  setAttribute() {}
+  focus() { this.focused = true }
+  addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener) }
+  querySelector(selector) { return this.parts[selector] ??= new FakeElement(selector) }
+}
+
+function fakeDocument(t) {
+  const document = new FakeElement('document')
+  document.createElement = (tag) => new FakeElement(tag)
+  document.getElementById = (id) => document.querySelector('#' + id)
+  globalThis.document = document
+  t.after(() => delete globalThis.document)
+  return document
+}
+
+test('Escape outside the symbols palette closes it unless something else used the key', (t) => {
+  const document = fakeDocument(t)
+  const [button, before] = [new FakeElement('button'), new FakeElement('div')]
+  const palette = mountMathSymbols({ button, before, getView: () => null })
+  const press = (extra) => document.listeners.keydown.forEach((listener) =>
+    listener({ key: 'Escape', target: {}, preventDefault() {}, ...extra }))
+  palette.show(true)
+  press({ defaultPrevented: true })
+  press({ key: 'a' })
+  assert.equal(before.previous.hidden, false)
+  press({})
+  assert.equal(before.previous.hidden, true)
+})
+
+test('lint rows in .bib files open like those in .tex files', (t) => {
+  const document = fakeDocument(t)
+  const opened = []
+  const issues = ['refs.bib', 'main.tex', '../out.bib'].map((file) => ({ source: 'checkcites', severity: 'warning', file, line: 3, message: 'm' }))
+  renderLint({ buildNumber: 1, running: false, issues, notes: [] }, { open: (...args) => opened.push(args), fix() {} })
+  const rows = document.querySelector('#lint').querySelector('.lint-issues').children.map(({ children }) => children[0])
+  assert.deepEqual(rows.map(({ tag }) => tag), ['button', 'button', 'div'])
+  rows[0].listeners.click[0]()
+  assert.deepEqual(opened, [['refs.bib', 3]])
+})
+
+test('every button in the editor page is closed', async () => {
+  const html = await readFile(new URL('../editor/index.html', import.meta.url), 'utf8')
+  assert.ok(!/<button(?:(?!<\/button>)[^])*<button/.test(html))
 })

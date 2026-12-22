@@ -1,6 +1,8 @@
 // Math symbols palette for the LaTeX Review editor: a strip of symbols under the toolbar that
 // inserts the command at the cursor. `¦` marks where the cursor (or the selected text) goes.
 
+import { textOf } from './editing-commands.js'
+
 export const MATH_SYMBOLS = [
   ['Greek', [
     ['α', '\\alpha'], ['β', '\\beta'], ['γ', '\\gamma'], ['δ', '\\delta'], ['ϵ', '\\epsilon'], ['ε', '\\varepsilon'],
@@ -67,8 +69,19 @@ export function insertionFor(command, { selected = '', next = '' } = {}) {
     const text = /[A-Za-z]$/.test(command) && /^[A-Za-z]/.test(next) ? command + ' ' : command
     return { text, cursor: text.length }
   }
+  // `selected` has one character per line break, as editor offsets do.
   const text = command.slice(0, marker) + selected + command.slice(marker + 1)
   return { text, cursor: marker + selected.length }
+}
+
+/** The transaction that inserts `command` at the main selection of `state`. */
+export function symbolInsertion(state, command) {
+  const { from, to } = state.selection.main
+  const { text, cursor } = insertionFor(command, {
+    selected: state.doc.sliceString(from, to),
+    next: state.sliceDoc(to, to + 1)
+  })
+  return { changes: { from, to, insert: textOf(state, text) }, selection: { anchor: from + cursor }, scrollIntoView: true }
 }
 
 /** Shows the palette under the toolbar when `button` is pressed; `getView()` is the editor. */
@@ -119,12 +132,7 @@ export function mountMathSymbols({ button, before, getView }) {
   function insert(command) {
     const view = getView()
     if (!view || view.state.readOnly) return
-    const { from, to } = view.state.selection.main
-    const { text, cursor } = insertionFor(command, {
-      selected: view.state.sliceDoc(from, to),
-      next: view.state.sliceDoc(to, to + 1)
-    })
-    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + cursor }, scrollIntoView: true })
+    view.dispatch(symbolInsertion(view.state, command))
     view.focus()
   }
 
@@ -147,10 +155,18 @@ export function mountMathSymbols({ button, before, getView }) {
     }
   })
   panel.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault()
       show(false)
       button.focus()
     }
+  })
+  // Inserting a symbol moves the focus to the editor. Escape closes the palette from there too,
+  // unless the editor used it, for example to close its completion list.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || panel.hidden || event.defaultPrevented || event.isComposing || event.target.closest?.('dialog')) return
+    event.preventDefault()
+    show(false)
   })
   close.addEventListener('click', () => {
     show(false)

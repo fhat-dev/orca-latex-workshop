@@ -10,6 +10,7 @@ import { createFocusTracker, cursorLine, describeForward, forwardSync, synctexKe
 import { hoverFeatures } from './features/hover.js'
 import { navigationExtensions, startNavigation } from './features/navigation.js'
 import { latexEditing } from './features/editing.js'
+import { replacementChanges } from './features/external-replace.js'
 import { mountMathSymbols } from './features/math-symbols.js'
 
 const $ = (id) => document.getElementById(id)
@@ -148,10 +149,12 @@ function renderBuild(state) {
   compile.disabled = !entry || state.status === 'building'
   buildControls.render(state.status)
   showBuildStatus(state.stopped && state.status === 'failed' ? 'stopped' : state.status, state.durationMs)
-  if (buildNumber !== state.buildNumber && state.buildNumber) {
-    if (buildNumber && state.completedStatus === 'ready') void showInPdf(true)
+  if (buildNumber !== state.buildNumber) {
+    // The first state seen, build 0 included, only says where this session stands.
+    const built = buildNumber !== null && state.buildNumber
     buildNumber = state.buildNumber
-    renderLog(state)
+    if (built && state.completedStatus === 'ready') void showInPdf(true)
+    if (buildNumber) renderLog(state)
   }
   // Lint can finish after its build: render it whenever it changes.
   renderLint(state.lint, { open: (file, line) => void openDiagnostic(file, line), fix: () => void sendDiagnosis(null, 'lint.fix'), scope: entry?.key })
@@ -408,7 +411,8 @@ async function startEditor() {
         EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
         latexCompletion({
-          request: () => entry && orca.plugin.request('complete.index', { key: entry.key }),
+          request: (version) => entry && orca.plugin.request('complete.index', { key: entry.key, version }),
+          scope: () => entry?.key,
           enabled: () => orca.settings.get('completeEnabled')
         }),
         hoverFeatures({ key: () => entry?.key, file: () => sourceFile }),
@@ -422,7 +426,7 @@ async function startEditor() {
   })
   sourceView = view
   startNavigation(view, navigation)
-  mountMathSymbols({ button: $('math-symbols'), before: $('editor'), getView: () => sourceView })
+  mountMathSymbols({ button: $('math-symbols'), before: document.querySelector('.editor-row'), getView: () => sourceView })
   orca.on('theme', () => view.dispatch({ effects: themeSlot.reconfigure(theme()) }))
   doc.onReplace((text) => {
     // An accepted proposal can change only line endings. Adopt them, or the next keystroke
@@ -440,17 +444,11 @@ async function startEditor() {
     const current = view.state.doc.toString()
     const next = text.replace(/\r\n?/g, '\n')
     if (current === next) return
-    let start = 0
-    let fromEnd = current.length
-    let toEnd = next.length
-    while (start < fromEnd && start < toEnd && current[start] === next[start]) start += 1
-    while (fromEnd > start && toEnd > start && current[fromEnd - 1] === next[toEnd - 1]) {
-      fromEnd -= 1
-      toEnd -= 1
-    }
+    const changes = replacementChanges(current, next)
+      .map(({ from, to, insert }) => ({ from, to, insert: insert.replaceAll('\n', separator) }))
     replacing = true
     try {
-      view.dispatch({ changes: { from: start, to: fromEnd, insert: next.slice(start, toEnd).replaceAll('\n', separator) } })
+      view.dispatch({ changes })
     } finally {
       replacing = false
     }
