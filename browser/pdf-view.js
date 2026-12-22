@@ -36,7 +36,7 @@ const SCROLL_MODES = {
   page: { flow: 'paged', layout: 'vertical' }
 }
 // The stage settings a reader changes from the viewer's menus, carried across rebuilds.
-const CARRIED = ['flow', 'layout', 'spread', 'columns']
+const CARRIED = ['flow', 'layout', 'spread', 'columns', 'viewRotation']
 const SIDEBAR = 'thumbnails'
 
 /** The configured first view: a stage settings patch, a zoom for `zoomTo`, and the sidebar. */

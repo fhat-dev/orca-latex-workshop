@@ -26,12 +26,17 @@ const wantsSync = (event, trigger) => event.button === 0 && (
   trigger === 'modClick' ? event.type === 'click' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
     : trigger === 'doubleClick' && event.type === 'dblclick')
 
+const DRAG_PX = 4
+
 /**
  * Listens on the element that holds the viewer. `context()` returns `{ viewer, current, trigger,
  * busy }` at click time; `run` queues the request like the page's other actions.
  */
 export function installInverseSync(target, { context, request, run, feedback }) {
+  let pressed = null
   function onClick(event) {
+    // The click that ends a drag selects text; it does not ask for the source.
+    if (pressed && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > DRAG_PX) return
     const { viewer, current, trigger, busy } = context()
     if (!viewer || !current || busy || !wantsSync(event, trigger)) return
     const point = pagePointAt(event, { viewer, current })
@@ -47,6 +52,7 @@ export function installInverseSync(target, { context, request, run, feedback }) 
         : `Opened ${file}:${line}`)
     })
   }
+  target.addEventListener('pointerdown', (event) => { pressed = { x: event.clientX, y: event.clientY } }, { capture: true })
   target.addEventListener('click', onClick)
   target.addEventListener('dblclick', onClick)
 }
@@ -55,12 +61,14 @@ const STALE_MS = 10_000
 const INDICATOR_MS = 2500
 let seenTarget
 let waitingTarget
+let heldMessage = null
 let indicator = null
 
 /** Forgets what was followed; for tests. */
 export function resetForwardSync() {
   seenTarget = undefined
   waitingTarget = undefined
+  heldMessage = null
   indicator = null
 }
 
@@ -92,21 +100,25 @@ async function clearIndicator() {
 
 /**
  * Follows the editor's Show in PDF: scrolls the live PDF to the last forward-search target and
- * marks it briefly. Called on each state poll, after the live revision is shown.
+ * marks it briefly. Called on each state poll, after the live revision is shown. `settled` takes
+ * back the message that asked for something first.
  */
-export async function followForwardSync({ state, current, pinned, busy, feedback }) {
+export async function followForwardSync({ state, current, pinned, busy, feedback, settled }) {
   const sync = state.pdfSync
   const target = sync?.target
   if (!target || target.id === seenTarget) return
   const first = seenTarget === undefined
   const stale = Date.now() - target.at > STALE_MS
-  if (first && stale) {
+  if (first && stale && waitingTarget !== target.id) {
     seenTarget = target.id
     return
   }
   if (pinned || busy) {
-    seenTarget = target.id
-    feedback(pinned ? 'Back to live PDF to follow Show in PDF.' : 'Finish or cancel the comment to follow Show in PDF.')
+    if (waitingTarget !== target.id) {
+      waitingTarget = target.id
+      heldMessage = pinned ? 'Back to live PDF to follow Show in PDF.' : 'Finish or cancel the comment to follow Show in PDF.'
+      feedback(heldMessage)
+    }
     return
   }
   // Wait for the live revision to load, unless the target is too old to matter.
@@ -123,6 +135,8 @@ export async function followForwardSync({ state, current, pinned, busy, feedback
     return
   }
   seenTarget = target.id
+  if (heldMessage) settled?.(heldMessage)
+  heldMessage = null
   const stage = current.scope.get('stage')
   const rect = clampToPage(unionRect(target.boxes), stage.getPageBox(target.page - 1))
   stage.reveal(target.page - 1, { rect, behavior: 'smooth', align: { x: 'keep', y: 0.4 } })

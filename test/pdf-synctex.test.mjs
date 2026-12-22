@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 import { gzipSync } from 'node:zlib'
 import { forwardSync, inverseSync, mapSnapshotLine, openExternalViewer, pdfFilterCss, pdfState, registerPdfSynctex, splitCommandLine } from '../worker/pdf-synctex.mjs'
 import { describeForward } from '../editor/features/synctex.js'
 import { pdfViewCss, prepareView, viewDefaults } from '../browser/pdf-view.js'
-import { clampToPage, followForwardSync, resetForwardSync, unionRect } from '../browser/pdf-synctex.js'
+import { clampToPage, followForwardSync, installInverseSync, resetForwardSync, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
 import { createSynctex } from '../worker/synctex.mjs'
 
@@ -94,6 +96,79 @@ test('inverse SyncTeX opens the worktree file and line under a PDF point', async
   await assert.rejects(click(138), /no longer in this worktree/)
   await assert.rejects(inverseSync(session, { revision: 'nope', page: 1, x: 1, y: 1 }, openSource), /Click a page/)
   await assert.rejects(inverseSync(session, { revision: revision.id, page: 0, x: 1, y: 1 }, openSource), /Click a page/)
+})
+
+const hasPdflatex = await promisify(execFile)('pdflatex', ['--version']).then(() => true, () => false)
+
+test('a real two-column document maps words and lines both ways', { skip: !hasPdflatex && 'needs pdflatex' }, async (t) => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-columns-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  // \w writes where TeX put a word: page, source line, x and y (from the bottom), in scaled points.
+  const words = (count) => Array.from({ length: count }, (_, index) => `\\w{word${'abcdefghijklm'[index]}}`).join(' ')
+  const sections = (count) => Array.from({ length: count }, (_, index) =>
+    [`\\section{\\w{Heading}}`, ...Array.from({ length: 2 + index % 4 }, () => words(5 + index % 3)), ''])
+  const source = ['\\documentclass[twocolumn]{article}', '\\usepackage{pdflscape}', '\\pagestyle{headings}',
+    '\\newwrite\\places', '\\immediate\\openout\\places=\\jobname.places',
+    '\\DeclareRobustCommand\\w[1]{\\leavevmode\\pdfsavepos\\edef\\place{\\write\\places{\\noexpand\\thepage\\space\\the\\inputlineno\\space' +
+      '\\noexpand\\the\\pdflastxpos\\space\\noexpand\\the\\pdflastypos}}\\place #1}',
+    // The bottom right corner of the text, which pdflscape turns a page around (y from the top).
+    '\\immediate\\write\\places{\\number\\dimexpr1in+\\oddsidemargin+\\textwidth\\relax\\space' +
+      '\\number\\dimexpr1in+\\topmargin+\\headheight+\\headsep+\\textheight\\relax}',
+    '\\begin{document}', ...sections(40).flat(),
+    '\\noindent\\begin{minipage}{.45\\linewidth}', '\\w{left}', '', '\\w{below}', '\\end{minipage}\\hfill',
+    '\\begin{minipage}{.45\\linewidth}', '\\w{right}', '', '\\w{under}', '\\end{minipage}', '',
+    '\\onecolumn', ...sections(3).flat(), '\\begin{landscape}', words(5), words(5), '\\end{landscape}', '\\end{document}', '']
+  const file = path.join(directory, 'main.tex')
+  await writeFile(file, source.join('\n'))
+  await promisify(execFile)('pdflatex', ['-interaction=nonstopmode', '-synctex=1', 'main.tex'], { cwd: directory })
+  const sync = createSynctex({ synctexPath: path.join(directory, 'main.synctex.gz'), rootDir: directory })
+  const height = 11 * 72
+  const [corner, ...lines] = (await readFile(path.join(directory, 'main.places'), 'utf8')).trim().split('\n')
+    .map((text) => text.split(' ').map(Number))
+  const [right, bottom] = corner.map((value) => value / SP)
+  const places = lines.map(([page, line, x, y]) =>
+    ({ page, line, x: x / SP, y: height - y / SP, landscape: line > source.indexOf('\\begin{landscape}') }))
+    .filter(({ y }) => y > 110) // not the headings repeated in the page header
+    // TeX reports positions as if the page were not turned.
+    .map((place) => place.landscape ? { ...place, x: right - bottom + place.y, y: bottom + right - place.x } : place)
+  assert.ok(places.length > 500 && places.at(-1).page > 3 && places.at(-1).landscape)
+
+  const wrong = []
+  for (const place of places) {
+    // A point in the first letter; on a landscape page the text runs up the paper.
+    const [x, y] = place.landscape ? [place.x - 2, place.y - 3] : [place.x + 3, place.y - 2]
+    const found = await sync.inverse(place.page, x, y)
+    if (found.line !== place.line) wrong.push({ ...place, found: found.line })
+    const target = await sync.forward(file, place.line)
+    // Show in PDF goes to where the line starts, not to a header shipped while TeX read it.
+    const start = places.find(({ line }) => line === place.line)
+    assert.equal(target.page, start.page, `line ${place.line}`)
+    assert.equal(target.line, place.line)
+  }
+  // Like the official tool, only a word that ends its printed line and starts a source line may be one off.
+  assert.ok(wrong.length <= places.length * 0.02, JSON.stringify(wrong))
+  assert.ok(wrong.every(({ line, found }) => Math.abs(line - found) <= 1), JSON.stringify(wrong))
+  const last = places.at(-1)
+  const { boxes } = await sync.forward(file, last.line)
+  assert.ok(boxes.every((box) => box.x > 0 && box.x + box.w < 8.5 * 72 && box.y > 0 && box.y + box.h < height), 'boxes stay on a landscape page')
+  assert.ok(boxes.some((box) => last.x > box.x && last.x < box.x + box.w && last.y > box.y && last.y < box.y + box.h + 1))
+})
+
+test('Show in PDF finds a chapter that TeX read through a link', { skip: process.platform === 'win32' }, async (t) => {
+  const { directory, snapshot, revision } = await fixture(t)
+  await symlink(path.join(snapshot, 'chapters'), path.join(snapshot, 'linked'))
+  await writeFile(revision.synctex, gzipSync(synctexText([path.join(snapshot, 'linked', 'one.tex')], [[1, 2, 72, 140, 200]])))
+  const sync = createSynctex({ synctexPath: revision.synctex, rootDir: directory })
+  assert.equal((await sync.forward(path.join(snapshot, 'chapters', 'one.tex'), 2)).line, 2)
+  assert.equal(await sync.forward(path.join(snapshot, 'main.tex'), 2), null)
+})
+
+test('a page whose text all has the line that shipped it, like a Beamer frame, still maps', async (t) => {
+  const { directory, snapshot, revision } = await fixture(t)
+  await writeFile(revision.synctex, gzipSync(synctexText([path.join(snapshot, 'main.tex')], [[1, 1, 72, 140, 200], [1, 1, 72, 160, 200]])))
+  const sync = createSynctex({ synctexPath: revision.synctex, rootDir: directory })
+  assert.equal((await sync.inverse(1, 100, 138)).line, 1)
+  assert.equal((await sync.forward(path.join(snapshot, 'main.tex'), 1)).boxes.length, 2)
 })
 
 test('snapshot lines map to the worktree by text when the file changed', async (t) => {
@@ -269,10 +344,10 @@ test('viewer defaults apply to the first PDF and the reader choices survive a re
   prepareView({ scope: untouched, view: view({}) })
   assert.deepEqual(untouched.calls, [])
 
-  const previous = fakeScope({ flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', zoom: 2 }, true)
+  const previous = fakeScope({ flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', viewRotation: 90, zoom: 2 }, true)
   const next = fakeScope()
   prepareView({ previous, scope: next, view: view({ pdfZoom: 'fit-page' }) })
-  assert.deepEqual(next.calls, [['settings', { flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square' }], ['open', 'thumbnails']])
+  assert.deepEqual(next.calls, [['settings', { flow: 'paged', layout: 'horizontal', spread: 'odd', columns: 'square', viewRotation: 90 }], ['open', 'thumbnails']])
 
   const broken = { get: () => { throw new Error('not ready') } }
   assert.doesNotThrow(() => prepareView({ scope: broken, view: view({}) }))
@@ -364,13 +439,21 @@ test('the browser follows Show in PDF targets only when it can show them', async
   await follow({ pdfSync: { target: target('t2', 'r1'), indicator: false } }, view.current)
   assert.deepEqual(view.calls.map(([kind]) => kind), ['reveal'])
 
-  // Pinned to an earlier PDF or drafting a comment: dropped with a message.
-  view = page('r1')
-  await follow({ pdfSync: { target: target('t3', 'r1'), indicator: true } }, view.current, { pinned: true })
-  await follow({ pdfSync: { target: target('t4', 'r1'), indicator: true } }, view.current, { busy: true })
-  assert.deepEqual(view.calls, [])
-  assert.match(messages.at(-2), /Back to live PDF/)
-  assert.match(messages.at(-1), /Finish or cancel the comment/)
+  // Pinned to an earlier PDF or drafting a comment: says so once, then follows however long it took.
+  const settled = []
+  for (const [held, message] of [[{ pinned: true }, /Back to live PDF/], [{ busy: true }, /Finish or cancel the comment/]]) {
+    view = page('r1')
+    messages.length = 0
+    const id = 'held-' + Object.keys(held)
+    await follow({ pdfSync: { target: target(id, 'r1') } }, view.current, held)
+    await follow({ pdfSync: { target: target(id, 'r1', 60_000) } }, view.current, held)
+    assert.deepEqual(view.calls, [])
+    assert.equal(messages.length, 1)
+    assert.match(messages[0], message)
+    await follow({ pdfSync: { target: target(id, 'r1', 60_000) } }, view.current, { settled: (text) => settled.push(text) })
+    assert.equal(view.calls[0]?.[0], 'reveal')
+    assert.equal(settled.at(-1), messages[0])
+  }
 
   // Waiting for the new revision: followed once it loads.
   view = page('r1')
@@ -396,4 +479,26 @@ test('the browser follows Show in PDF targets only when it can show them', async
   await follow({ pdfSync: { target: null } }, view.current)
   await follow({}, view.current)
   assert.deepEqual(view.calls, [])
+})
+
+test('a drag that ends with a click does not open the source', (t) => {
+  const original = globalThis.Element
+  t.after(() => { globalThis.Element = original })
+  globalThis.Element = class { getBoundingClientRect() { return { left: 0, top: 0, width: 600, height: 800 } } }
+  const listeners = {}
+  const stage = { getViewportSize: () => ({ width: 600, height: 800 }), getPageAt: (point) => ({ ref: 'p1', point }) }
+  let runs = 0
+  installInverseSync({ addEventListener: (type, listener) => { listeners[type] = listener } }, {
+    context: () => ({ viewer: { documents: { getPageIndex: () => 0 } }, current: { scope: { get: () => stage } }, trigger: 'modClick', busy: false }),
+    run: () => { runs += 1 }
+  })
+  const event = (type, clientX) => ({
+    type, clientX, clientY: 100, button: 0, metaKey: true, composedPath: () => [new Element()], preventDefault() {}
+  })
+  listeners.pointerdown(event('pointerdown', 100))
+  listeners.click(event('click', 160))
+  assert.equal(runs, 0)
+  listeners.pointerdown(event('pointerdown', 100))
+  listeners.click(event('click', 102))
+  assert.equal(runs, 1)
 })
