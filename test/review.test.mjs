@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { discoverReviewRoot } from '../worker/discover.mjs'
 import { diagnoseBuild, loadDiagnosis } from '../worker/diagnose.mjs'
-import { git } from '../worker/files.mjs'
+import { copySources, git } from '../worker/files.mjs'
 import { chatTabIndex, distinctChatTitle } from '../worker/orca-agent.mjs'
-import { activeProposal, newCommentIds, cleanupProposal, discardProposal, reconcileAcceptance, startProposal } from '../worker/proposals.mjs'
+import { acceptProposal, activeProposal, advanceReview, collectProposal, newCommentIds, cleanupProposal, discardProposal, reconcileAcceptance, startProposal } from '../worker/proposals.mjs'
 import { proposalComparison, threadEdits } from '../worker/proposal-comparison.mjs'
 import { startServer } from '../worker/server.mjs'
 import { Session } from '../worker/session.mjs'
-import { buildSnapshot } from '../worker/build.mjs'
+import { buildSnapshot, inlinePreview } from '../worker/build.mjs'
 import { detectTools } from '../worker/tools.mjs'
 
 test('editor text identifies an explicit, nearby, or ambiguous TeX root', async (t) => {
@@ -993,4 +993,117 @@ test('cleanup removes a finished child after its agent tab was closed', async (t
   assert.equal(proposal.cleanup.state, 'removed')
   assert.equal(removed, true)
   assert.deepEqual(await readdir(proposal.directory), ['proposal.json'])
+})
+
+/** A built session whose proposals are drafts in its own storage, without an Orca agent. */
+async function draftFixture(t, files, settings) {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-draft-')))
+  const writer = path.join(directory, 'writer')
+  await mkdir(writer)
+  await git(writer, 'init', '-q')
+  for (const [name, text] of Object.entries(files)) await writeFile(path.join(writer, name), text)
+  for (const name of Object.keys(files).filter((name) => name.endsWith('.sh'))) await chmod(path.join(writer, name), 0o755)
+  const session = new Session({ workspace: { path: writer }, root: 'main.tex', directory: path.join(directory, 'store'), settings: { autoCompile: false, ...settings } })
+  t.after(async () => {
+    session.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  await session.open({ build: false })
+  session.schedule(0)
+  while (!session.buildNumber) await delay(20)
+  assert.ok(session.latest, session.error)
+  const propose = async (edits) => {
+    const id = crypto.randomUUID()
+    const proposal = { id, directory: path.join(session.directory, 'proposals', id), revision: session.latest.id, status: 'waiting', comments: [] }
+    proposal.source = path.join(proposal.directory, 'draft')
+    await mkdir(proposal.directory, { recursive: true })
+    await copySources(session.latest.snapshot, proposal.source)
+    for (const [name, text] of Object.entries(edits)) await writeFile(path.join(proposal.source, name), text)
+    session.proposals.set(id, proposal)
+    return proposal
+  }
+  return { directory, writer, session, propose }
+}
+
+const page = (body, preamble = '') => `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}\n`
+
+for (const [command, outDir] of [['latexmk -pdf -synctex=1 main.tex', ''], ['latexmk -pdf -synctex=1 -outdir=build main.tex', 'build']]) {
+  test(`a proposal holds only the draft's edits when an external build writes into ${outDir || 'the project'}`, async (t) => {
+    const { tools } = await detectTools()
+    if (!tools.latexmk || !tools.pdflatex) return t.skip('latexmk and pdfLaTeX required')
+    const { writer, session, propose } = await draftFixture(t, { 'main.tex': page('Hello wrold.') }, { buildExternalCommand: command, buildOutDir: outDir })
+    const { latest } = session
+    assert.deepEqual(await readdir(latest.snapshot), ['main.tex'])
+    // SyncTeX still leads to the project's own file, although the build ran in a copy.
+    const point = await session.syncFor(latest).forward(path.join(latest.snapshot, 'main.tex'), 4)
+    assert.equal(point.line, 4)
+    const [box] = point.boxes
+    const comment = await session.addComment({ revision: latest.id, page: point.page, rect: { x: box.x, y: box.y, w: 10, h: 5 }, body: 'Typo' })
+    assert.deepEqual(comment.source, { file: 'main.tex', line: 4 })
+
+    const proposal = await propose({ 'main.tex': page('Hello world.') })
+    await collectProposal(session, proposal, {})
+    assert.equal(proposal.status, 'ready', proposal.error)
+    assert.deepEqual(proposal.files, ['main.tex'])
+    await acceptProposal(session, proposal, proposal.capture.id, {})
+    assert.equal(proposal.status, 'accepted')
+    assert.equal(await readFile(path.join(writer, 'main.tex'), 'utf8'), page('Hello world.'))
+    assert.deepEqual((await readdir(writer)).sort(), ['.git', 'main.tex'])
+  })
+}
+
+test('clean and retry on a proposal build deletes nothing from the project', { skip: process.platform === 'win32' }, async (t) => {
+  if (!(await detectTools()).tools.pdflatex) return t.skip('pdfLaTeX required')
+  const { writer, session, propose } = await draftFixture(t, {
+    'main.tex': page('Hello wrold.', '\\newcommand\\stale{}'), 'main.aux': '\\stale\n', 'main.bbl': 'kept for the publisher\n'
+  }, { buildCleanAndRetry: true, engine: 'pdflatex', useLatexmk: false })
+  // TeX reads the copied main.aux, which needs the macro this edit removes, so the build is retried.
+  const proposal = await propose({ 'main.tex': page('Hello world.') })
+  await collectProposal(session, proposal, {})
+  assert.equal(proposal.status, 'ready', proposal.error)
+  assert.match(proposal.issues[0].message, /The first build failed/)
+  assert.deepEqual(proposal.files, ['main.tex'])
+  await acceptProposal(session, proposal, proposal.capture.id, {})
+  assert.equal(await readFile(path.join(writer, 'main.bbl'), 'utf8'), 'kept for the publisher\n')
+  assert.equal(await readFile(path.join(writer, 'main.aux'), 'utf8'), '\\stale\n')
+})
+
+test('a changed build script waits for confirmation before a proposal runs it', { skip: process.platform === 'win32' }, async (t) => {
+  const script = '#!/bin/sh\nprintf \'%%PDF\' > "$1/main.pdf"\n'
+  const { directory, session, propose } = await draftFixture(t, { 'main.tex': page('One.'), 'build.sh': script }, { buildExternalCommand: './build.sh %OUTDIR%' })
+  const mark = path.join(directory, 'RAN')
+  const marked = () => readFile(mark).then(() => true, () => false)
+  const edited = (note) => `${script}touch '${mark}' # ${note}\n`
+
+  // Document sources alone build at once.
+  const plain = await propose({ 'main.tex': page('Two.'), 'data.csv': '1\n' })
+  await advanceReview(session, {})
+  assert.equal(plain.status, 'ready', plain.error)
+  plain.status = 'discarded'
+
+  const proposal = await propose({ 'main.tex': page('Two.'), 'build.sh': edited('a') })
+  await advanceReview(session, {})
+  assert.match(proposal.error, /The agent changed files .*: build\.sh\. Nothing was run/)
+  assert.ok(proposal.error.includes(proposal.source))
+  assert.equal(proposal.capture, undefined)
+  // The poll does not go on by itself, and the draft is untouched.
+  await advanceReview(session, {})
+  assert.equal(await marked(), false)
+  assert.equal(await readFile(path.join(proposal.source, 'build.sh'), 'utf8'), edited('a'))
+
+  // Another change after the notice needs a new confirmation.
+  await writeFile(path.join(proposal.source, 'build.sh'), edited('b'))
+  await writeFile(path.join(proposal.source, 'CMakeLists.txt'), '')
+  await collectProposal(session, proposal, {})
+  assert.match(proposal.error, /CMakeLists\.txt, build\.sh/)
+  assert.equal(await marked(), false)
+
+  await collectProposal(session, proposal, {})
+  assert.equal(proposal.status, 'ready', proposal.error)
+  assert.equal(await marked(), true)
+  assert.deepEqual(proposal.files.sort(), ['CMakeLists.txt', 'build.sh', 'main.tex'])
+
+  // The inline diff builds the same files, so it needs the same confirmation.
+  proposal.buildFilesApproved = []
+  await assert.rejects(inlinePreview(session, proposal, proposal.capture), /The agent changed files/)
 })

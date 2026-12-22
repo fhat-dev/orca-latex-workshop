@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
+import { BuildFilesChanged, checkBuildFiles } from './external-build.mjs'
 import { copySources, fingerprint, git, gitBytes, readJson, snapshotSource, writeJson } from './files.mjs'
 import { canAccept, commentChanges, threadEdits } from './proposal-comparison.mjs'
 
@@ -319,6 +320,9 @@ async function patchRepository(directory) {
 
 export async function collectProposal(session, proposal, review, { automatic = false } = {}) {
   if (!proposal.source || closed(proposal) || proposal.acceptanceUncertain) throw new Conflict('This proposal is unavailable for rebuilding.')
+  // Retry result, chosen while the build-file notice is shown, confirms exactly the files it named.
+  const { buildFilesNotice: notice } = proposal
+  const confirmed = !automatic && notice && proposal.error === notice.message ? notice.digest : null
   if (proposal.child) {
     await review.verify(session.workspace, proposal.child)
     await verifyDraft(proposal)
@@ -358,9 +362,21 @@ export async function collectProposal(session, proposal, review, { automatic = f
       return
     }
   }
-  const built = await buildSnapshot(
-    path.join(proposal.directory, 'builds'), proposal.source, session.root, session.signal, session.settings
-  )
+  let built
+  try {
+    // Checked on the copy that is built, so a later change to the draft cannot slip in.
+    built = await buildSnapshot(
+      path.join(proposal.directory, 'builds'), proposal.source, session.root, session.signal, session.settings,
+      { prepare: (snapshot) => checkBuildFiles(session.settings, proposal, baseline.snapshot, snapshot, confirmed) }
+    )
+  } catch (error) {
+    if (!(error instanceof BuildFilesChanged)) throw error
+    proposal.error = `${error.message} Nothing was run. Check them in ${proposal.source}, then choose Retry result to build with them.`
+    proposal.issues = []
+    proposal.buildFilesNotice = { digest: error.digest, message: proposal.error }
+    await save(proposal)
+    return
+  }
   if (!built.revision) {
     proposal.error = built.error
     proposal.issues = built.issues
