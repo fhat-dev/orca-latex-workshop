@@ -70,9 +70,13 @@ async function jump(pane, page, box) {
   }
 }
 
-async function reveal(pane, target, color) {
+async function clearMarkers(pane) {
   await Promise.all(pane.markers.map((ref) => pane.annotations.delete(ref)))
   pane.markers = []
+}
+
+async function reveal(pane, target, color) {
+  await clearMarkers(pane)
   if (!target) {
     pane.label.textContent = 'No matching PDF location'
     return
@@ -132,9 +136,14 @@ async function showChange() {
   }
   linked.parentElement.scrollTop = 0
   $('change-notice').textContent = 'Loading change…'
+  // If this change fails to load, the previous one must not pass for it.
+  currentChange = null
+  for (const pane of Object.values(panes)) {
+    pane.label.textContent = ''
+    await clearMarkers(pane)
+  }
   if (!$('changed-hunk').value) {
     $('change-notice').textContent = 'No line changes to locate in the PDF.'
-    currentChange = null
     await locateChange()
     viewed.add(index)
     return
@@ -226,7 +235,7 @@ function move(offset) {
 
 $('previous').addEventListener('click', () => move(-1))
 $('next').addEventListener('click', () => move(1))
-$('locate').addEventListener('click', () => queueUpdate(locateChange))
+$('locate').addEventListener('click', () => queueUpdate(() => currentChange ? locateChange() : showChange()))
 $('accept').addEventListener('click', () => {
   $('scope').textContent = `This applies the entire proposal across ${files.length} ${files.length === 1 ? 'file' : 'files'}. You’ve opened ${viewed.size} of ${steps.length} changes in this view.`
   $('accept-dialog').showModal()

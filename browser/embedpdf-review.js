@@ -513,7 +513,10 @@ async function refresh() {
     await show(state.latest)
   }
   if (current) await drawComments()
-  await followForwardSync({ state, current, pinned, busy: marking || Boolean(draft), feedback })
+  await followForwardSync({
+    state, current, pinned, busy: marking || Boolean(draft), feedback,
+    settled: (message) => { if ($('feedback').textContent === message) feedback('') }
+  })
   const key = JSON.stringify([state.comments, state.activeProposal, state.proposals, current?.revision])
   if (key !== threadsKey) {
     const eligible = new Set(eligibleComments(active()).map(({ id }) => id))
