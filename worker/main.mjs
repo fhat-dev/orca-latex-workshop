@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { registerBuildFeatures } from './build-control.mjs'
-import { discoverReviewRoot } from './discover.mjs'
+import { createLocator } from './locate.mjs'
 import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
 import { registerFormatHooks } from './format/hooks.mjs'
@@ -23,6 +23,7 @@ export default async function activate(orca) {
   const sessions = new Map()
   const urls = new Map()
   const pendingJumps = new Map()
+  const locate = createLocator()
   let server
   let settings
   let settingsUpdate = Promise.resolve()
@@ -68,9 +69,9 @@ export default async function activate(orca) {
   orca.panels.handle('review.context', async (input) => {
     const { workspaceId, prefix, complete } = input ?? {}
     const context = workspaceId ? null : await orca.host.call('workspace.readContext')
-    const row = await workspace(workspaceId ?? context?.workspaceId)
-    const discovery = await discoverReviewRoot(row.path, prefix, complete, {
-      subfiles: settings.buildSubfiles, rootFilter: settings.buildRootFilter
+    const { workspaces } = await orca.host.call('workspace.list')
+    const { row, discovery } = await locate(workspaces, workspaceId ?? context?.workspaceId, {
+      prefix, complete, options: { subfiles: settings.buildSubfiles, rootFilter: settings.buildRootFilter }
     })
     return { id: row.id, ...discovery, jump: takeJump(row.id, discovery.sourceFile) }
   })

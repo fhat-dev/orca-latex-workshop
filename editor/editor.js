@@ -476,7 +476,8 @@ async function startToolbar(doc) {
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
   }
-  workspaceId = project.id
+  // Without a match or a document this may be another window's workspace: ask afresh next time.
+  workspaceId = project.matched || project.roots.length ? project.id : undefined
   sourceFile = project.sourceFile
   if (closed || root) return
   if (project.jump) jumpToLine(project.jump)

@@ -237,7 +237,7 @@ test('a subfile builds alone, through its main document, or asks', async (t) => 
   assert.equal((await discover(chapter)).root, one)
   assert.equal((await discover(chapter, 'subfile')).root, one)
   assert.equal((await discover(chapter, 'main')).root, 'main.tex')
-  assert.deepEqual(await discover(chapter, 'ask'), { root: null, roots: [one, 'main.tex'], sourceFile: one })
+  assert.deepEqual(await discover(chapter, 'ask'), { matched: true, root: null, roots: [one, 'main.tex'], sourceFile: one })
   // A main document outside the worktree, or missing, falls back to the subfile.
   assert.equal((await discover(orphan, 'main')).root, path.join('chapters', 'orphan.tex'))
   assert.equal((await discover(main, 'main')).root, 'main.tex')
@@ -332,7 +332,7 @@ test('root filter globs include and exclude main documents', async (t) => {
   assert.equal((await discoverReviewRoot(worktree, figure, true)).root, path.join('figures', 'plot.tex'))
   // Excluded: the standalone figure belongs to the nearest main document instead.
   const filtered = await discoverReviewRoot(worktree, figure, true, { rootFilter: '!figures/**' })
-  assert.deepEqual(filtered, { root: 'main.tex', roots: ['main.tex'], sourceFile: path.join('figures', 'plot.tex') })
+  assert.deepEqual(filtered, { matched: true, root: 'main.tex', roots: ['main.tex'], sourceFile: path.join('figures', 'plot.tex') })
 })
 
 test('extra search folders reach TeX', async (t) => {

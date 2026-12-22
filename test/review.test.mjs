@@ -39,16 +39,16 @@ test('editor text identifies an explicit, nearby, or ambiguous TeX root', async 
   assert.equal((await discoverReviewRoot(directory, explicit, true)).sourceFile, path.join('alpha', 'chapter.tex'))
   assert.equal((await discoverReviewRoot(directory, 'A unique chapter.\n', true)).root, alphaRoot)
   assert.deepEqual(await discoverReviewRoot(directory, 'Identical chapter.\n', true),
-    { root: null, roots: [alphaRoot, betaRoot], sourceFile: null })
+    { matched: true, root: null, roots: [alphaRoot, betaRoot], sourceFile: null })
   assert.deepEqual(await discoverReviewRoot(directory, 'Unsaved text', true),
-    { root: null, roots: [alphaRoot, betaRoot], sourceFile: null })
+    { matched: false, root: null, roots: [alphaRoot, betaRoot], sourceFile: null })
   await writeFile(path.join(alpha, 'scratch.tex'), ' \n\t')
   assert.deepEqual(await discoverReviewRoot(directory, ' \n\t', true),
-    { root: null, roots: [alphaRoot, betaRoot], sourceFile: null })
+    { matched: false, root: null, roots: [alphaRoot, betaRoot], sourceFile: null })
   await rm(path.join(directory, alphaRoot))
   await writeFile(path.join(directory, 'scratch.tex'), '')
-  assert.deepEqual(await discoverReviewRoot(directory, '', true), { root: null, roots: [betaRoot], sourceFile: null })
-  assert.deepEqual(await discoverReviewRoot(directory, 'Unsaved text', true), { root: null, roots: [betaRoot], sourceFile: null })
+  assert.deepEqual(await discoverReviewRoot(directory, '', true), { matched: false, root: null, roots: [betaRoot], sourceFile: null })
+  assert.deepEqual(await discoverReviewRoot(directory, 'Unsaved text', true), { matched: false, root: null, roots: [betaRoot], sourceFile: null })
   await writeFile(path.join(directory, 'scratch.tex'), mainA)
   assert.equal((await discoverReviewRoot(directory, mainA, true)).root, 'scratch.tex')
 })

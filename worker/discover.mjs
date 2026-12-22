@@ -98,6 +98,7 @@ export async function discoverReviewRoot(worktree, prefix, complete, { subfiles,
   return {
     root: !unresolved && roots.length === 1 ? roots[0] : null,
     roots,
+    matched: matches.length > 0,
     sourceFile: matches.length === 1 ? matches[0].rel : null
   }
 }
