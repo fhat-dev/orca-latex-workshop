@@ -1,0 +1,63 @@
+.more { position: relative; display: inline-grid; }
+.icon-more { width: 3px; height: 3px; border-radius: 50%; background: currentColor; box-shadow: -5px 0 currentColor, 5px 0 currentColor; }
+.more-menu {
+  position: absolute;
+  z-index: 300;
+  inset: calc(100% + 5px) 0 auto auto;
+  box-sizing: border-box;
+  width: min(300px, calc(100vw - 20px));
+  max-height: min(480px, calc(100dvh - 60px));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--orca-border, GrayText);
+  border-radius: 7px;
+  color: var(--orca-popover-foreground, CanvasText);
+  background: var(--orca-popover, Canvas);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  overflow-wrap: anywhere;
+}
+.more-menu .more-item, .more-packages button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  text-align: start;
+  background: transparent;
+}
+.more-menu .more-item { padding: 6px 8px; }
+.more-menu .more-item:hover, .more-packages button:hover { background: var(--orca-muted, ButtonFace); }
+.more-menu :is(button, input):focus-visible { outline: 2px solid var(--orca-ring, Highlight); outline-offset: -2px; }
+.more-menu button[aria-disabled=true] { opacity: 0.6; }
+.more-item[aria-expanded]::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.more-item[aria-expanded=true]::after { transform: rotate(225deg); }
+.more-status { padding: 2px 8px 8px; font-size: 12px; color: var(--orca-muted-foreground, CanvasText); }
+.more-status:empty { display: none; }
+.more-status p { margin: 0 0 4px; }
+.more-status dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; }
+.more-status dd { margin: 0; text-align: end; color: var(--orca-popover-foreground, CanvasText); font-variant-numeric: tabular-nums; }
+.more-menu form { flex-wrap: nowrap; padding: 4px 8px 8px; border: 0; background: transparent; }
+.more-menu form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--orca-border, GrayText);
+  border-radius: 5px;
+  color: inherit;
+  background: var(--orca-background, Canvas);
+}
+.more-packages { margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.more-packages li { padding: 0 8px; color: var(--orca-muted-foreground, CanvasText); }
+.more-packages li:has(button) { padding: 0; }
+.more-packages button { padding: 4px 8px; font-size: 12px; color: var(--orca-popover-foreground, CanvasText); }
+.more-packages small { color: var(--orca-muted-foreground, CanvasText); }

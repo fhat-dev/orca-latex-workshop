@@ -202,7 +202,7 @@ test('the word counter counts once per build, respects the interval and hides wh
   assert.deepEqual(updates.at(-1), ['statusBar.update', { id: 'word-count', visible: false }])
   await counter.refresh()
   await counter.tick()
-  assert.equal(counter.last?.result, result, 'with the setting off, a tick keeps the count the panel asked for')
+  assert.equal(counter.last?.result, result, 'with the setting off, a tick keeps the count the menu asked for')
   assert.match(await counter.command(), /^main\.tex and its inputs: 1,500 words/)
   settings.closed = true
   assert.match(await counter.command(), /Open a \.tex file/)
@@ -246,61 +246,40 @@ test('texcount counts the example document with its inputs', async (t) => {
   assert.equal(existsSync(marker), false)
 })
 
-import { buildBadge, buildSummary, issueItem, issueTarget, wordCountView } from '../panels/latex-model.js'
-import { panelState } from '../worker/extras/panel-state.mjs'
-import { toolbarActions } from '../worker/extras/toolbar-actions.mjs'
+import { wordCountView } from '../editor/features/more-menu.js'
+import { registerExtras } from '../worker/extras/index.mjs'
+import { wordCountSummary } from '../worker/extras/wordcount.mjs'
 
-test('the panel model labels builds, links diagnostics and formats word counts', () => {
-  assert.deepEqual(buildBadge(null), { label: 'No build', tone: 'neutral' })
-  assert.deepEqual(buildBadge({ status: 'building' }), { label: 'Compiling', tone: 'accent' })
-  assert.deepEqual(buildBadge({ status: 'ready', errors: 0, warnings: 0 }), { label: 'Compiled', tone: 'success' })
-  assert.deepEqual(buildBadge({ status: 'ready', errors: 0, warnings: 2 }), { label: 'Compiled with warnings', tone: 'warning' })
-  assert.deepEqual(buildBadge({ status: 'failed' }), { label: 'Build failed', tone: 'danger' })
-  assert.deepEqual(buildBadge({ status: 'failed', stopped: true }), { label: 'Build stopped', tone: 'neutral' })
-  assert.equal(buildSummary({ buildNumber: 0 }), null)
-  assert.equal(buildSummary({ buildNumber: 2, durationMs: 1500, errors: 1, warnings: 2, badboxes: 3 }), 'Build 2 · 1.50 s · 1 error, 2 warnings, 3 bad boxes')
-  assert.deepEqual(issueTarget({ file: null, line: 4 }, 'main.tex'), { file: 'main.tex', line: 4 })
-  for (const file of ['/abs.tex', '../up.tex', 'C:/x.tex', 'style.sty']) assert.equal(issueTarget({ file, line: 1 }, 'main.tex'), null, file)
-  assert.deepEqual(issueTarget({ file: 'refs.bib', line: 2 }, 'main.tex'), { file: 'refs.bib', line: 2 })
-  assert.equal(issueTarget({ file: 'a.tex', line: null }, 'main.tex'), null)
-  const row = issueItem({ severity: 'badbox', file: 'a.tex', line: 3, message: 'Overfull \\hbox' }, 'main.tex', 0)
-  assert.deepEqual(row, { key: '0', icon: 'info', title: 'Overfull \\hbox', description: 'bad box · a.tex:3', target: { file: 'a.tex', line: 3 } })
-  assert.match(wordCountView(null).message, /Count words/)
-  assert.equal(wordCountView({ missing: true }).tone, 'warning')
-  const view = wordCountView({ total: 1234, text: 1200, headers: 20, captions: 14, headerCount: 2, floats: 1, inlineMath: 3, displayMath: 1, errors: [], scope: 'file', file: 'a.tex' })
+test('the More menu lists a word count or says why there is none', () => {
+  assert.match(wordCountView(wordCountSummary({ missing: true })).message, /tlmgr install texcount/)
+  assert.equal(wordCountView(wordCountSummary({ error: 'texcount timed out.' })).message, 'texcount timed out.')
+  const count = { total: 1234, text: 1200, headers: 20, captions: 14, headerCount: 2, floats: 1, inlineMath: 3, displayMath: 1, errors: ['a'] }
+  const view = wordCountView(wordCountSummary({ count, target: { scope: 'file', relative: 'a.tex' } }))
   assert.equal(view.title, 'a.tex')
-  assert.deepEqual(view.items[0], { label: 'Words', value: '1,234' })
+  assert.deepEqual(view.items[0], ['Words', '1,234'])
+  assert.deepEqual(view.items.at(-1), ['Formulas', '3 inline, 1 displayed'])
+  assert.deepEqual(view.notes, ['texcount: a'])
+  assert.equal(wordCountView(wordCountSummary({ count, target: { scope: 'project', relative: 'main.tex' } })).title, 'main.tex and its inputs')
 })
 
-test('the panel state follows the active document and its build', () => {
-  assert.deepEqual(panelState(null, null), { document: null, build: null, issues: [], wordCount: null, actions: [] })
-  const session = {
-    root: 'main.tex', workspace: { name: 'paper', path: '/w' },
-    buildState: () => ({
-      status: 'building', completedStatus: 'failed', buildNumber: 2, durationMs: 900, error: 'TeX exited with an error.', logTail: 'x',
-      issues: [{ severity: 'error', file: 'main.tex', line: 3, message: 'Oops' }, { severity: 'badbox', file: null, line: null, message: 'Overfull' }]
-    })
+test('menu requests act on the document of the editor that asked', async (t) => {
+  const directory = await tempProject(t, { 'a.tex': '\\usepackage{amsmath}\n', 'b.tex': '\\usepackage{tikz}\\usepackage{tikz}\n' })
+  const session = (root) => ({ ...fakeSession(directory), root, touch() {} })
+  const sessions = new Map(['a', 'b'].map((key) => [key, Promise.resolve({ session: session(key + '.tex') })]))
+  const handlers = {}
+  const orca = {
+    log() {}, host: { call: async () => ({}) }, commands: { register: () => ({ dispose() {} }) },
+    panels: { handle: (name, handler) => { handlers[name] = handler; return { dispose() {} } } }
   }
-  const document = { key: 'k', session, sourceFile: 'main.tex' }
-  const count = { key: 'k', result: { count: { total: 5, text: 5, headers: 0, captions: 0, headerCount: 0, floats: 0, inlineMath: 0, displayMath: 0, errors: [] }, target: { scope: 'project', relative: 'main.tex' } } }
-  const state = panelState(document, count)
-  assert.deepEqual(state.document, { key: 'k', root: 'main.tex', sourceFile: 'main.tex', workspace: 'paper' })
-  assert.equal(state.build.errors, 1)
-  assert.equal(state.build.badboxes, 1)
-  assert.equal(state.build.stopped, false)
-  assert.equal(panelState({ ...document, session: { ...session, buildState: () => ({ ...session.buildState(), stopped: true }) } }, null).build.stopped, true)
-  assert.equal(state.issues.length, 2)
-  assert.equal(state.wordCount.total, 5)
-  assert.deepEqual(state.actions.map(({ id }) => id), ['stop', 'word-count'], 'Build is hidden while a build runs')
-  assert.equal(panelState(document, { ...count, key: 'other' }).wordCount, null, 'a count of another document is not shown')
-  assert.deepEqual(toolbarActions(document, false).map(({ id, input }) => [id, input]), [
-    ['build', { compile: true, key: 'k', sourceFile: 'main.tex' }],
-    ['word-count', { key: 'k', sourceFile: 'main.tex' }],
-    ['clean', { key: 'k', sourceFile: 'main.tex' }]
-  ])
-  const extra = [{ id: 'stop', label: 'Stop', icon: 'stop', request: 'build.stop', when: 'building' }]
-  assert.deepEqual(toolbarActions(document, true, extra).map(({ id }) => id), ['stop'])
-  assert.deepEqual(toolbarActions(document, false, extra), [])
+  const extras = registerExtras(orca, { sessions, getSettings: () => ({}) })
+  t.after(() => extras.dispose())
+  extras.noteActivity('a', (await sessions.get('a')).session, 'a.tex', { focused: true })
+  const { packages } = await handlers['extras.packages']({ key: 'b', sourceFile: 'b.tex' })
+  assert.deepEqual(packages.map(({ name }) => name), ['tikz'])
+  for (const name of ['extras.packages', 'extras.wordCount']) {
+    await assert.rejects(handlers[name]({ key: 'gone' }), /session expired/)
+    await assert.rejects(handlers[name](null), /session expired/)
+  }
 })
 
 import { indexProject } from '../worker/project-index.mjs'

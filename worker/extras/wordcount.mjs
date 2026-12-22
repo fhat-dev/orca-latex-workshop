@@ -107,6 +107,13 @@ export async function countWords(document, { scope = 'project', texBinDir = '', 
   }
 }
 
+/** A JSON-safe summary of a count for the editor's More menu. */
+export function wordCountSummary(result) {
+  if (result.missing) return { missing: true }
+  if (result.error) return { error: result.error }
+  return { ...result.count, scope: result.target.scope, file: result.target.relative }
+}
+
 const MISSING = 'texcount was not found. Install it with your TeX distribution (TeX Live: tlmgr install texcount) or set Extra TeX bin folder.'
 
 /** Keeps the status bar item current while word count is on. */
@@ -153,7 +160,7 @@ export class WordCounter {
   /** Runs every two seconds; counts only when something changed and the interval has passed. */
   async tick() {
     const options = this.options()
-    // With the setting off, only hide the item: the panel still shows the last count it asked for.
+    // With the setting off, only hide the item, and keep the last count for when it is turned on.
     if (!options.enabled) return this.show(null)
     const document = this.active.current()
     if (!document) {

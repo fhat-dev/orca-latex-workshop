@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="./editor.css">
   <link rel="stylesheet" href="./features/lint.css">
   <link rel="stylesheet" href="./features/math-symbols.css">
+  <link rel="stylesheet" href="./features/more-menu.css">
 </head>
 <body>
   <header class="review-toolbar" aria-label="PDF review toolbar">
@@ -39,6 +40,27 @@
       <button id="stop-build" class="icon-button" type="button" aria-label="Stop build" title="Stop build" hidden>
         <span class="icon-stop" aria-hidden="true"></span>
       </button>
+      <div id="more" class="more">
+        <button data-more="button" class="icon-button" type="button" aria-label="More" title="More" aria-controls="more-menu" aria-expanded="false">
+          <span class="icon-more" aria-hidden="true"></span>
+        </button>
+        <div id="more-menu" data-more="menu" class="more-menu" role="group" aria-label="More" hidden>
+          <button data-more="log" class="more-item" type="button">Build log</button>
+          <button data-more="count" class="more-item" type="button">Count words</button>
+          <div data-more="count-status" class="more-status" role="status"></div>
+          <button data-more="clean" class="more-item" type="button" title="Remove auxiliary files left in this worktree by other tools">Clean aux files</button>
+          <div data-more="clean-status" class="more-status" role="status"></div>
+          <button data-more="docs" class="more-item" type="button" aria-controls="more-docs" aria-expanded="false">Package documentation</button>
+          <div id="more-docs" data-more="docs-panel" hidden>
+            <form data-more="docs-form">
+              <input data-more="docs-name" aria-label="Package" placeholder="Package, e.g. amsmath" maxlength="64" autocomplete="off" spellcheck="false">
+              <button data-more="docs-open">Open</button>
+            </form>
+            <div data-more="docs-status" class="more-status" role="status"></div>
+            <ul data-more="packages" class="more-packages" aria-label="Packages this document loads"></ul>
+          </div>
+        </div>
+      </div>
     </div>
     <span id="feedback" role="status"></span>
   </header>

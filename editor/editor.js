@@ -12,6 +12,7 @@ import { navigationExtensions, startNavigation } from './features/navigation.js'
 import { latexEditing } from './features/editing.js'
 import { replacementChanges } from './features/external-replace.js'
 import { mountMathSymbols } from './features/math-symbols.js'
+import { setupMoreMenu } from './features/more-menu.js'
 
 const $ = (id) => document.getElementById(id)
 const compile = $('compile')
@@ -53,6 +54,14 @@ function toggleLog(show) {
 }
 
 logToggle.addEventListener('click', () => toggleLog($('log').hidden))
+setupMoreMenu({
+  root: $('more'),
+  context: () => entry ? { key: entry.key, sourceFile } : null,
+  showLog: () => {
+    toggleLog(true)
+    logToggle.focus()
+  }
+})
 
 function jumpToLine(line) {
   if (!sourceView || !Number.isSafeInteger(line) || line < 1) return

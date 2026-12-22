@@ -1,5 +1,5 @@
 // Which LaTeX document the person is working on: the LaTeX Review editor polls the worker every
-// second, and says whether it has focus or is visible. The word count and the LaTeX panel follow
+// second, and says whether it has focus or is visible. The status bar's word count follows
 // the editor focused most recently, then the one visible most recently, then the last to poll.
 const STALE_MS = 10_000
 
