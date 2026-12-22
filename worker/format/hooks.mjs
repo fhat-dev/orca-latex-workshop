@@ -1,8 +1,11 @@
 // Format on save: Orca's editor.save.before hook rewrites the text of a file being saved from
 // an Orca editor tab. Only the formats a person turned on run; anything that fails leaves the
 // text as it was. Orca waits at most 2 s for the hook.
+import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { checkoutsOf } from '../checkouts.mjs'
+import { isInside } from '../files.mjs'
 import { extraBinDir, findTool, runTool } from '../lint/tools.mjs'
 import { bibFormatOptions, formatBibtex } from './bibtex.mjs'
 import { readProjectText } from './project-text.mjs'
@@ -110,10 +113,23 @@ export async function fileLocation(orca, { workspaceId, path: file }) {
   const { workspaces } = await orca.host.call('workspace.list')
   const row = workspaces.find((item) => item.id === workspaceId)
   if (!row?.path || row.hostId !== undefined && row.hostId !== 'local') return elsewhere
-  const absolute = path.resolve(row.path, file)
-  const relative = path.relative(row.path, absolute)
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return elsewhere
-  return { folder: path.dirname(absolute), worktree: row.path }
+  const companions = (await checkoutsOf(row).catch(() => [])).slice(1)
+  if (!companions.length) {
+    const absolute = path.resolve(row.path, file)
+    return isInside(row.path, absolute) ? { folder: path.dirname(absolute), worktree: row.path } : elsewhere
+  }
+  // In a task folder the path can be relative to that folder or to the main checkout. When both
+  // name a file, the place is unknown.
+  const main = companions[0].anchor
+  const places = new Map()
+  for (const base of [main, path.dirname(main)]) {
+    const absolute = path.resolve(base, file)
+    const checkout = [main, ...companions.map((item) => item.path)].find((item) => isInside(item, absolute))
+    if (checkout && await stat(absolute).then((info) => info.isFile(), () => false)) places.set(absolute, checkout)
+  }
+  if (places.size !== 1) return elsewhere
+  const [[absolute, worktree]] = places
+  return { folder: path.dirname(absolute), worktree }
 }
 
 export function registerFormatHooks(orca, getSettings) {

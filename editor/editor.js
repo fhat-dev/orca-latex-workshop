@@ -31,6 +31,7 @@ const diagnosisStatus = $('diagnosis-status')
 let entry
 let root
 let workspaceId
+let checkout = null
 let sourceFile
 let sourceView
 let pollTimer
@@ -274,7 +275,7 @@ async function showInPdf(auto = false) {
 $('show-in-pdf').addEventListener('click', () => void showInPdf())
 
 async function prepareReview() {
-  entry = await orca.plugin.request('review.prepare', { workspaceId, root })
+  entry = await orca.plugin.request('review.prepare', { workspaceId, checkout, root })
   buildNumber = null
   diagnose.hidden = true
   if (diagnosisPicker.open) diagnosisPicker.close()
@@ -478,6 +479,7 @@ async function startToolbar(doc) {
   }
   // Without a match or a document this may be another window's workspace: ask afresh next time.
   workspaceId = project.matched || project.roots.length ? project.id : undefined
+  checkout = project.checkout
   sourceFile = project.sourceFile
   if (closed || root) return
   if (project.jump) jumpToLine(project.jump)

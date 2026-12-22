@@ -1,6 +1,7 @@
 // Stopping builds: the process-tree kill used by every build step, and the Stop build / Clean
 // requests and commands the editor and Orca's command palette use.
 import { cleanWorktree, describeClean } from './clean.mjs'
+import { isWorkspace, windowWorkspaces } from './windows.mjs'
 
 /** Kills a build step and everything it started (latexmk runs the engine as its own child). */
 export function killTree(child) {
@@ -22,7 +23,7 @@ export function killTree(child) {
  * @param {object} options
  * @param {() => Map<string, Promise<{ session: import('./session.mjs').Session }>>} options.sessions
  */
-export function registerBuildFeatures(orca, { sessions }) {
+export function registerBuildFeatures(orca, { sessions, windows = windowWorkspaces }) {
   async function sessionFor(key) {
     const entry = await sessions().get(key)
     if (!entry) throw new Error('The review session expired. Compile again to start a new one.')
@@ -31,13 +32,15 @@ export function registerBuildFeatures(orca, { sessions }) {
 
   /** The open sessions of the focused workspace, or null when no workspace is focused. */
   async function focusedSessions() {
-    const context = await orca.host.call('workspace.readContext')
-    if (!context?.workspaceId) return null
+    const [{ focused }, context] = await Promise.all([windows(), orca.host.call('workspace.readContext')])
+    const key = focused ?? context?.workspaceId
+    if (!key) return null
     const found = []
     for (const result of await Promise.allSettled(sessions().values())) {
       if (result.status !== 'fulfilled') continue
       const { session } = result.value
-      if (session.workspace.id === context.workspaceId) found.push(session)
+      const { id, projectId, anchor, path } = session.workspace
+      if (isWorkspace({ id, projectId, path: anchor ?? path }, key)) found.push(session)
     }
     return found
   }

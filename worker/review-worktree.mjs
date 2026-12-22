@@ -7,13 +7,17 @@ function selector(id) {
   return id.startsWith('identity:') || id.startsWith('id:') ? id : 'id:' + id
 }
 
+// Orca makes child worktrees from the project's own checkout, also for a document in a task
+// folder's companion checkout.
+const projectPath = (source) => source.anchor ?? source.path
+
 export function reviewWorktrees(call = callOrca, agents = orcaAgents) {
   const show = async (source, id) => (await call(source, 'worktree', 'show', '--worktree', selector(id))).worktree
   return {
     ...agents,
     async prepare(source, name) {
       const parent = await show(source, source.id)
-      const base = (await git(source.path, 'rev-parse', 'HEAD')).trim()
+      const base = (await git(projectPath(source), 'rev-parse', 'HEAD')).trim()
       if (!parent?.id || !parent.address?.worktree || parent.hostId !== 'local') {
         throw new Error('Orca could not verify the writer’s worktree.')
       }
@@ -41,7 +45,7 @@ export function reviewWorktrees(call = callOrca, agents = orcaAgents) {
         ({ worktree } = await call(source, 'worktree', 'show', '--worktree', 'name:' + creation.name))
       } catch (error) {
         if (error.code !== 'selector_not_found') throw error
-        const entries = await git(source.path, 'worktree', 'list', '--porcelain', '-z')
+        const entries = await git(projectPath(source), 'worktree', 'list', '--porcelain', '-z')
         if (entries.split('\0').some((entry) => {
           const name = entry.startsWith('worktree ') ? path.basename(entry.slice(9)) : ''
           return name === creation.name || name.startsWith(creation.name + '-')
@@ -65,7 +69,7 @@ export function reviewWorktrees(call = callOrca, agents = orcaAgents) {
       } catch (error) {
         if (error.code !== 'selector_not_found') throw error
       }
-      const entries = await git(source.path, 'worktree', 'list', '--porcelain', '-z')
+      const entries = await git(projectPath(source), 'worktree', 'list', '--porcelain', '-z')
       if (entries.split('\0').includes('worktree ' + child.path)) return false
       return lstat(child.path).then(() => false, (error) => {
         if (error.code === 'ENOENT') return true

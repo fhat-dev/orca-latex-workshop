@@ -1,6 +1,7 @@
 // Section 7 (navigation) panel requests: outline.tree, outline.definition, outline.open.
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { openInOrca } from '../checkouts.mjs'
 import { isInside } from '../files.mjs'
 import { indexSession, validRelative } from '../index/session-index.mjs'
 import { findDefinition } from './definition.mjs'
@@ -47,7 +48,7 @@ export function registerNavigation(orca, { sessions, openSource }) {
     if (!target || !isInside(workspace.path, target) || !(await stat(target).catch(() => null))?.isFile()) {
       throw new Error('The file is unavailable in this worktree.')
     }
-    await orca.host.call('editor.open', { workspaceId: workspace.id, path: path.relative(workspace.path, target).split(path.sep).join('/') })
+    await openInOrca(orca, workspace, target)
     return { opened: true, lineIgnored: true }
   })
 }

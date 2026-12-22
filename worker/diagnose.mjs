@@ -9,6 +9,11 @@ export async function loadDiagnosis(session) {
   return readJson(recordPath(session), null)
 }
 
+/** How a prompt names the document's folder; an agent starts in the task folder's main checkout. */
+function whereIs(workspace) {
+  return workspace.anchor ? `the checkout ${JSON.stringify(workspace.path)}` : 'this worktree'
+}
+
 async function revealDiagnosis(workspace, diagnosis, outcome, agents) {
   // A focus failure must not turn an already-delivered message into a failed diagnosis.
   const { focused, title } = await agents.open(workspace, diagnosis.tab).catch(() => ({ focused: false }))
@@ -48,8 +53,8 @@ export async function diagnoseBuild(session, { buildNumber, agent, task }, agent
       diagnostics: issues, logTail: state.logTail,
       ...(state.lint?.issues.length ? { lint: state.lint.issues } : {})
     })
-    const prompt = task ? task.prompt({ current: Boolean(current), inputFile, root: session.root }) : [
-      `${current ? 'Continue diagnosing' : 'Diagnose'} the LaTeX build for ${JSON.stringify(session.root)} in this worktree.`,
+    const prompt = task ? task.prompt({ current: Boolean(current), inputFile, root: session.root, where: whereIs(session.workspace) }) : [
+      `${current ? 'Continue diagnosing' : 'Diagnose'} the LaTeX build for ${JSON.stringify(session.root)} in ${whereIs(session.workspace)}.`,
       `Read the build diagnostics and TeX log excerpt from ${JSON.stringify(inputFile)}.`,
       'Inspect the current saved source as needed. It may have changed since the build.',
       'Explain the likely root cause, source file and line, and the smallest proposed fix. Distinguish follow-on diagnostics. Keep project files unchanged.',

@@ -437,12 +437,13 @@ test('build commands act only on the focused worktree', async (t) => {
   await git(worktree, 'init', '-q')
   await writeFile(path.join(worktree, 'main.aux'), '')
   let context = null
+  let focused = null
   const commands = {}
   registerBuildFeatures({
     host: { call: async () => context },
     panels: { handle() {} },
     commands: { register: (id, handler) => { commands[id] = handler } }
-  }, { sessions: () => new Map([['k', Promise.resolve({ session: build })]]) })
+  }, { sessions: () => new Map([['k', Promise.resolve({ session: build })]]), windows: async () => ({ focused, others: [] }) })
 
   build.schedule(60_000)
   for (const value of [null, { branch: 'x' }]) {
@@ -455,7 +456,12 @@ test('build commands act only on the focused worktree', async (t) => {
   context = { workspaceId: 'other' }
   assert.equal(await commands['build.clean'](), 'Open a .tex file in the LaTeX Review editor first.')
   assert.equal(await commands['build.stop'](), 'No LaTeX build is running.')
+  // The window the command was run in wins over the workspace Orca names for the whole app.
   context = { workspaceId: 'w' }
+  focused = 'other'
+  assert.equal(await commands['build.stop'](), 'No LaTeX build is running.')
+  context = { workspaceId: 'other' }
+  focused = 'w'
   assert.equal(await commands['build.stop'](), 'Cancelled a scheduled LaTeX build.')
   assert.equal(await commands['build.clean'](), 'Removed 1 auxiliary file.')
 })

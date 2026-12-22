@@ -9,6 +9,8 @@ const SKIP_DIRS = new Set(['node_modules', 'build', 'dist', 'out', 'target', 've
 const MAX_DEPTH = 6
 const MAX_ENTRIES = 20000
 const MAX_DOCS = 300
+// The copy of the sources a review agent edits, made by proposals.mjs.
+const REVIEW_DRAFT = /^proposal-document-[0-9a-f]{8}[\\/]/
 
 // Every repeat below is bounded or stays on its line: these run on the worker's main thread, over
 // files from any project.
@@ -47,8 +49,8 @@ export async function findDocuments(root, { all = false } = {}) {
 }
 
 // Orca's custom editor exposes the document contents without its path.
-export async function discoverReviewRoot(worktree, prefix, complete, { subfiles, rootFilter: filter = '' } = {}) {
-  const documents = await findDocuments(worktree, { all: true })
+export async function discoverReviewRoot(worktree, prefix, complete, { subfiles, rootFilter: filter = '', skipDrafts = false } = {}) {
+  const documents = (await findDocuments(worktree, { all: true })).filter(({ rel }) => !skipDrafts || !REVIEW_DRAFT.test(rel))
   // buildRootFilter: an excluded file is never a main document, even with \documentclass.
   const mayBeRoot = rootFilter(filter)
   const candidates = await Promise.all(documents.map(async ({ path: file, rel }) => ({

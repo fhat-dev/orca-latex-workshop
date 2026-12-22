@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { registerBuildFeatures } from './build-control.mjs'
+import { checkoutsOf, isLocalWorktree, openInOrca } from './checkouts.mjs'
 import { createLocator } from './locate.mjs'
 import { registerCompletion } from './completion.mjs'
 import { diagnoseBuild } from './diagnose.mjs'
@@ -16,6 +17,7 @@ import { registerHover } from './hover/index.mjs'
 import { registerNavigation } from './navigation/register.mjs'
 import { startServer } from './server.mjs'
 import { Session } from './session.mjs'
+import { windowWorkspaces } from './windows.mjs'
 
 let close = async () => {}
 
@@ -45,35 +47,37 @@ export default async function activate(orca) {
   const formatHooks = registerFormatHooks(orca, () => settings)
   const extras = registerExtras(orca, { sessions, getSettings: () => settings, openSource })
 
-  async function workspace(id) {
+  async function workspace(id, checkout) {
     const { workspaces } = await orca.host.call('workspace.list')
     const row = workspaces.find((item) => item.id === id)
-    if (!row || row.kind !== 'worktree' || row.hostId !== 'local' || !row.projectId) {
-      throw new Error('Open a local Git worktree to review a LaTeX document.')
-    }
-    return { ...row, path: await realpath(row.path) }
+    if (!isLocalWorktree(row)) throw new Error('Open a local Git worktree to review a LaTeX document.')
+    const found = (await checkoutsOf(row)).find((item) => (item.checkout ?? null) === (checkout ?? null))
+    if (!found) throw new Error('This checkout is no longer in its task folder. Reopen the file.')
+    return found
   }
 
-  function takeJump(workspaceId, file) {
-    const jump = pendingJumps.get(workspaceId)
+  function takeJump(checkoutPath, file) {
+    const jump = pendingJumps.get(checkoutPath)
     if (!jump) return null
     if (jump.expires < Date.now()) {
-      pendingJumps.delete(workspaceId)
+      pendingJumps.delete(checkoutPath)
       return null
     }
     if (jump.file !== file) return null
-    pendingJumps.delete(workspaceId)
+    pendingJumps.delete(checkoutPath)
     return jump.line
   }
 
   orca.panels.handle('review.context', async (input) => {
     const { workspaceId, prefix, complete } = input ?? {}
-    const context = workspaceId ? null : await orca.host.call('workspace.readContext')
-    const { workspaces } = await orca.host.call('workspace.list')
-    const { row, discovery } = await locate(workspaces, workspaceId ?? context?.workspaceId, {
+    const [context, windows, { workspaces }] = await Promise.all([
+      orca.host.call('workspace.readContext'), windowWorkspaces(), orca.host.call('workspace.list')
+    ])
+    const order = [[workspaceId], [windows.focused], [context?.workspaceId, ...windows.others]]
+    const { row, discovery } = await locate(workspaces, order, {
       prefix, complete, options: { subfiles: settings.buildSubfiles, rootFilter: settings.buildRootFilter }
     })
-    return { id: row.id, ...discovery, jump: takeJump(row.id, discovery.sourceFile) }
+    return { id: row.id, checkout: row.checkout ?? null, ...discovery, jump: takeJump(row.path, discovery.sourceFile) }
   })
 
   async function loadSession(key, row, root) {
@@ -96,8 +100,8 @@ export default async function activate(orca) {
 
   registerCompletion(orca, { session: async (key) => (await sessions.get(key))?.session, settings: () => settings })
 
-  orca.panels.handle('review.prepare', async ({ workspaceId, root }) => {
-    const row = await workspace(workspaceId)
+  orca.panels.handle('review.prepare', async ({ workspaceId, checkout, root }) => {
+    const row = await workspace(workspaceId, checkout)
     if (typeof root !== 'string' || !root || path.isAbsolute(root) || !/\.tex$/i.test(root)) {
       throw new Error('Enter a .tex path relative to this worktree.')
     }
@@ -132,7 +136,7 @@ export default async function activate(orca) {
     if (compile) entry.session.schedule(0)
     return {
       ...entry.session.buildState(),
-      jump: takeJump(entry.session.workspace.id, sourceFile)
+      jump: takeJump(entry.session.workspace.path, sourceFile)
     }
   })
 
@@ -155,12 +159,12 @@ export default async function activate(orca) {
       throw new Error('The TeX source file is unavailable in this worktree.')
     }
     const jump = { file: path.relative(workspace.path, target), line, expires: Date.now() + 30_000 }
-    pendingJumps.set(workspace.id, jump)
+    pendingJumps.set(workspace.path, jump)
     try {
-      await orca.host.call('editor.open', { workspaceId: workspace.id, path: jump.file.split(path.sep).join('/') })
+      await openInOrca(orca, workspace, target)
       return { opened: true }
     } catch (error) {
-      if (pendingJumps.get(workspace.id) === jump) pendingJumps.delete(workspace.id)
+      if (pendingJumps.get(workspace.path) === jump) pendingJumps.delete(workspace.path)
       throw error
     }
   }
