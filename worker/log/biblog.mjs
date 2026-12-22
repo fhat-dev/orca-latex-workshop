@@ -4,12 +4,15 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
-const MAX_BIB_ISSUES = 50
+// For warnings only: an error is never left out.
+const MAX_BIB_WARNINGS = 50
 
 /**
  * @typedef {{ severity: 'error' | 'warning', file: string | null, line: number | null,
  *   message: string, key?: string, source: 'bibtex' | 'biber' }} BibIssue
  */
+
+const NO_CITATIONS = /^I found no \\citation commands/
 
 /** BibTeX's .blg. Files are returned as BibTeX names them (usually `refs.bib`). */
 export function parseBibtexLog(text) {
@@ -53,7 +56,8 @@ export function parseBibtexLog(text) {
     }
     match = /^(.*)---while reading file (.+)$/.exec(line)
     if (match) {
-      push('error', `${match[1].trim()} (while reading ${match[2].trim()})`)
+      // A document that cites nothing yet still gets its PDF.
+      push(NO_CITATIONS.test(match[1]) ? 'warning' : 'error', `${match[1].trim()} (while reading ${match[2].trim()})`)
       continue
     }
     match = /^(I couldn't open .+)$/.exec(line)
@@ -156,8 +160,9 @@ export async function bibIssues({ outDir, base, dirs, keep = () => true }) {
     if (found) sources.push(found)
   }
   const result = []
+  let warnings = 0
   for (const issue of issues) {
-    if (result.length >= MAX_BIB_ISSUES) break
+    if (issue.severity !== 'error' && warnings >= MAX_BIB_WARNINGS) continue
     let { file, line } = issue
     if (file) {
       const found = await resolve(file)
@@ -181,7 +186,24 @@ export async function bibIssues({ outDir, base, dirs, keep = () => true }) {
     }
     const { key: _key, ...rest } = issue
     const located = { ...rest, file, line: file ? line : null }
-    if (located.severity === 'error' || keep(located)) result.push(located)
+    if (located.severity !== 'error') {
+      if (!keep(located)) continue
+      warnings += 1
+    }
+    result.push(located)
   }
   return result
+}
+
+/**
+ * Whether a BibTeX step's failing exit code hides no error: bibtex8 and bibtexu exit with 1 for
+ * warnings, and every BibTeX calls a document without citations an error.
+ */
+export async function bibExitIsHarmless({ outDir, base, step }) {
+  if (step.code <= 0 || step.tool === 'biber') return false
+  const text = await readText(path.join(outDir, `${base}.blg`))
+  if (!text) return false
+  const { issues } = parseBibtexLog(text)
+  return !issues.some(({ severity }) => severity === 'error') &&
+    ((step.code === 1 && /^bibtex[8u]$/.test(step.tool)) || issues.some(({ message }) => NO_CITATIONS.test(message)))
 }

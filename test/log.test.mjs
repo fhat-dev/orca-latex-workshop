@@ -70,7 +70,8 @@ test('BibTeX log: errors and warnings with their files, lines and entry keys', (
   const macro = parseBibtexLog('Illegal end of database file\n---line 9 of file refs.bib\n').issues
   assert.deepEqual(macro.map(({ message, line }) => [message, line]), [['Illegal end of database file', 9]])
   const aux = parseBibtexLog('I found no \\citation commands---while reading file main.aux\n').issues
-  assert.equal(aux[0].severity, 'error')
+  // Nothing is cited yet, which must not fail the build.
+  assert.equal(aux[0].severity, 'warning')
   assert.match(aux[0].message, /no \\citation commands \(while reading main\.aux\)/)
 })
 
@@ -197,6 +198,26 @@ test('hidden badboxes do not use up the diagnostic limit', () => {
   const { keep } = issueFilter({ logBadboxes: 'none' })
   const issues = parseLog(log, { keep })
   assert.deepEqual(issues.map(({ severity }) => severity), ['warning'])
+})
+
+test('errors are listed however many warnings come first', async (t) => {
+  const box = (_, i) => `Overfull \\hbox (${i + 1}.0pt too wide) in paragraph at lines ${i + 1}--${i + 2}`
+  const errors = Array.from({ length: 250 }, (_, i) => `./main.tex:${i + 1}: Undefined control sequence.`)
+  const issues = parseLog([...Array.from({ length: 260 }, box), ...errors].join('\n'))
+  assert.equal(issues.filter(({ severity }) => severity === 'error').length, 250)
+  assert.equal(issues.filter(({ severity }) => severity === 'badbox').length, 200)
+
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-biblog-cap-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const lines = [
+    '[0] Config.pm:328> INFO - This is Biber 2.21',
+    ...Array.from({ length: 60 }, (_, i) => `[1] Biber.pm:1> WARN - Warning ${i}`),
+    ...Array.from({ length: 60 }, (_, i) => `[1] Biber.pm:1> ERROR - Error ${i}`)
+  ]
+  await writeFile(path.join(directory, 'main.blg'), lines.join('\n'))
+  const bib = await bibIssues({ outDir: directory, base: 'main', dirs: [] })
+  assert.equal(bib.filter(({ severity }) => severity === 'error').length, 60)
+  assert.equal(bib.filter(({ severity }) => severity === 'warning').length, 50)
 })
 
 test('a build follows the log settings and reports a broken pattern', async (t) => {
