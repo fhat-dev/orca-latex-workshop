@@ -80,6 +80,8 @@ export function foldRanges(text) {
         if (at < 0) continue
         const [open] = environments.splice(at)
         add(open.line, number - 1)
+        // A heading inside the environment ends with it.
+        while (headings.length && headings.at(-1).line > open.line) add(headings.pop().line, number - 1)
         if (name === 'document') {
           documentEnd = number - 1
           while (headings.length) add(headings.pop().line, documentEnd)
@@ -132,6 +134,7 @@ export function structureRanges(text) {
             const at = environments.findLastIndex((item) => item.name === env[1].trim())
             if (at >= 0) {
               const [open] = environments.splice(at)
+              for (const heading of headings) if (heading.from > open.from) heading.to ??= i
               let bodyFrom = open.body
               let bodyTo = i
               while (bodyFrom < bodyTo && /\s/.test(text[bodyFrom])) bodyFrom++
@@ -186,6 +189,7 @@ export function structureRanges(text) {
   headings.forEach((heading, index) => {
     const next = headings.slice(index + 1).find((item) => item.level <= heading.level)
     let to = next ? next.from : documentEnd >= 0 && documentEnd > heading.from ? documentEnd : text.length
+    if (heading.to !== undefined) to = Math.min(to, heading.to)
     while (to > heading.from && /\s/.test(text[to - 1])) to--
     push(heading.from, to)
   })
@@ -203,8 +207,10 @@ export function expandRange(text, from, to) {
   return best
 }
 
-const REF = /^(?:[cC]ref|[cC]pageref|labelcref|labelcpageref|ref|eqref|pageref|autoref|[Aa]utoref|nameref|[vV]ref|[vV]pageref|fullref|hyperref|cref\*|Cref\*)$/
+const REF = /^(?:[cC]ref|[cC]pageref|labelcref|labelcpageref|ref|eqref|pageref|autoref|[Aa]utoref|nameref|[vV]ref|[vV]pageref|fullref|[cC](?:page)?refrange|v(?:page)?refrange)$/
 const CITE = /cite|^bibentry$/i
+// Commands named like citations whose arguments are styles, code or text.
+const NOT_CITE = /style$|^citetext$|^(?:declare|atevery|atnext|new|renew|provide)/i
 const INPUT = /^(?:input|include|subfile|InputIfFileExists|includeonly)$/
 const IMPORT = /^(?:sub)?(?:import|inputfrom|includefrom)$/
 
@@ -219,6 +225,7 @@ export function tokenAt(text, offset) {
   const line = text.slice(lineFrom, lineTo)
   const column = offset - lineFrom
   if (column > commentStart(line)) return null
+  let linkLabel = null
   for (const match of line.matchAll(/\\([A-Za-z@]+)\*?/g)) {
     const command = match[1]
     const nameFrom = match.index
@@ -243,7 +250,15 @@ export function tokenAt(text, offset) {
     }
     const required = args.filter((arg) => !arg.optional)
     const onName = column >= nameFrom && column <= nameTo
-    const inArg = required.find((arg) => column >= arg.from && column <= arg.to)
+    const covers = (arg) => arg && column >= arg.from && column <= arg.to
+    const inArg = required.find(covers)
+    if (command === 'hyperref' && args[0]?.optional && args[0].value.trim()) {
+      // \hyperref[label]{text}: every part leads to the label, but a command in the text goes first.
+      const link = { kind: 'ref', name: args[0].value.trim(), command }
+      if (onName || covers(args[0])) return link
+      if (covers(args[1])) linkLabel = link
+      continue
+    }
     if (!onName && !inArg) continue
     const keyAt = (arg) => {
       if (!arg) return null
@@ -256,12 +271,15 @@ export function tokenAt(text, offset) {
       const hit = onName ? parts[0] : parts.find((part) => column >= part.from && column <= part.to)
       return hit?.value || null
     }
-    if (REF.test(command) || CITE.test(command)) {
+    const isRef = REF.test(command)
+    if (isRef || (CITE.test(command) && !NOT_CITE.test(command))) {
       const name = keyAt(onName ? required[0] : inArg)
-      return name ? { kind: REF.test(command) ? 'ref' : 'cite', name, command } : null
+      if (name === '*') return null
+      return name ? { kind: isRef ? 'ref' : 'cite', name, command } : null
     }
     if (INPUT.test(command)) {
-      const name = (onName ? required[0] : inArg)?.value.trim()
+      const argument = onName ? required[0] : inArg
+      const name = command === 'includeonly' ? keyAt(argument) : argument?.value.trim()
       return name ? { kind: 'input', name, command } : null
     }
     if (IMPORT.test(command)) {
@@ -274,5 +292,5 @@ export function tokenAt(text, offset) {
     }
     if (onName) return { kind: 'macro', name: command, command }
   }
-  return null
+  return linkLabel
 }

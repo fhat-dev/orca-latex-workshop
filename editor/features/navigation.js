@@ -4,8 +4,7 @@ import {
   Compartment, EditorSelection, EditorView, foldService, keymap, Prec, StateEffect, StateField
 } from '../vendor/codemirror.mjs'
 import { expandRange, foldRanges, tokenAt } from './navigation-structure.js'
-
-const MAX_BUFFER = 1024 * 1024
+import { withText } from './request-text.js'
 
 /**
  * `host` connects the features to the editor page:
@@ -77,14 +76,13 @@ async function goToDefinition(view, host, token) {
     host.feedback('Wait for the review to load, then try again.')
     return
   }
-  const text = view.state.doc.toString()
+  const input = withText({
+    key: context.key, file: context.sourceFile ?? null, kind: token.kind, name: token.name, dir: token.dir ?? null
+  }, view.state.doc.toString())
   try {
-    const target = await orca.plugin.request('outline.definition', {
-      key: context.key, file: context.sourceFile ?? null, text: text.length <= MAX_BUFFER ? text : null,
-      kind: token.kind, name: token.name, dir: token.dir ?? null
-    })
+    const target = await orca.plugin.request('outline.definition', input)
     if (!target) {
-      host.feedback(`No definition found for ${describe(token)}.`)
+      host.feedback(`No definition found for ${describe(token)}${input.text === null ? ' in the saved files. This file is too large to search unsaved changes' : ''}.`)
       return
     }
     await openLocation(host, target)
@@ -193,10 +191,14 @@ export function startNavigation(view, host) {
   const list = $('outline-items')
   const status = $('outline-status')
   let items = []
+  // The outline of a large file comes from its saved text; see request-text.js.
+  let fromSaved = false
   let rows = []
   let loadedBuild
   let dirty = true
   let loading = false
+  // False until the pane shows `items`, not an error or the first loading message.
+  let rendered = false
   let timer
   let editTimer
   let current = -1
@@ -229,8 +231,11 @@ export function startNavigation(view, host) {
       elements.push(row)
     })
     list.replaceChildren(...elements)
-    status.hidden = elements.length > 0
-    status.textContent = items.length ? 'No matches.' : 'No sections, figures or tables yet.'
+    status.hidden = elements.length > 0 && !fromSaved
+    status.textContent = [
+      elements.length ? '' : items.length ? 'No matches.' : 'No sections, figures or tables yet.',
+      fromSaved ? 'This file is large, so the outline follows its saved text.' : ''
+    ].filter(Boolean).join(' ')
     highlight(true)
   }
 
@@ -264,16 +269,20 @@ export function startNavigation(view, host) {
     dirty = false
     loadedBuild = build
     try {
-      const text = view.state.doc.toString()
       const floats = await orca.settings.get('outlineFloats').catch(() => true)
-      const result = await orca.plugin.request('outline.tree', {
-        key: context.key, file: context.sourceFile ?? null, text: text.length <= MAX_BUFFER ? text : null,
-        floats: floats !== false
-      })
+      const input = withText({ key: context.key, file: context.sourceFile ?? null, floats: floats !== false }, view.state.doc.toString())
+      const result = await orca.plugin.request('outline.tree', input)
+      const saved = input.text === null
+      // Nothing tells the pane about a save, so it keeps asking; the worker's answer is cached.
+      if (saved) dirty = true
+      if (rendered && saved === fromSaved && JSON.stringify(result.items) === JSON.stringify(items)) return
       items = result.items
+      fromSaved = saved
+      rendered = true
       render()
     } catch (error) {
       dirty = true
+      rendered = false
       status.hidden = false
       status.textContent = error.message
     } finally {
