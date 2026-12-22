@@ -188,3 +188,16 @@ for (const useLatexmk of [true, false]) {
     assert.deepEqual(await marks(), [])
   })
 }
+
+test('every file name works on Windows, as Orca requires to list the plugin', async (t) => {
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const cwd = new URL('..', import.meta.url)
+  const listed = await promisify(execFile)('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd }).catch(() => null)
+  if (!listed) return t.skip('not a Git checkout')
+  const files = listed.stdout.split('\0').filter(Boolean)
+  const reserved = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?$/i
+  const bad = files.filter((file) => file.split('/').some((part) => reserved.test(part) || /[<>:"|?*\\]|[. ]$/.test(part)))
+  assert.deepEqual(bad, [])
+  assert.equal(new Set(files.map((file) => file.toLowerCase())).size, files.length, 'no two names differ only in case')
+})

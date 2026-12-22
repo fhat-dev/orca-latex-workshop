@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { parseAux, readAux } from '../worker/index/aux.mjs'
+import { parseAux, readAux } from '../worker/index/aux-file.mjs'
 import { parseBib } from '../worker/index/bib.mjs'
 import { cleanTex, readGroup, readOptional } from '../worker/index/tex.mjs'
 import { documentArgs, indexProject } from '../worker/project-index.mjs'

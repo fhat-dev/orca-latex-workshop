@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { readAux } from './index/aux.mjs'
+import { readAux } from './index/aux-file.mjs'
 import { parseBib } from './index/bib.mjs'
 import {
   cleanTex, commaList, lineAt, lineStarts, normalizeTitle, readCommandName, readGroup, readOptional, scanGroups, squash
