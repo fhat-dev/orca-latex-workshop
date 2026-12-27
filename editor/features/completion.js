@@ -28,6 +28,9 @@ function plainInsertion(option) {
   return { text, ...(field ?? { from: text.length, to: text.length }) }
 }
 
+/** The `complete.index` request. Orca refuses `undefined`, so the first one has no version. */
+export const indexRequest = (key, version) => version === undefined ? { key } : { key, version }
+
 /**
  * `request(version)` returns the `complete.index` payload, or null when the review session is not ready
  * yet. `version` is the one the last payload carried, if any: the worker may answer

@@ -109,9 +109,11 @@ export function registerCompletion(orca, { session, settings }) {
     const settingsKey = JSON.stringify([current.completeCitationFields, current.completeAtShortcuts, current.completeAtShortcutsCustom])
     let { payload } = cached ?? {}
     if (!cached || cached.index !== index || cached.files !== files || cached.settingsKey !== settingsKey) {
-      const next = completionPayload(index, files.paths, current, entry.root)
+      // Orca refuses a reply holding `undefined`, such as the number of a label not built yet.
+      const json = JSON.stringify(completionPayload(index, files.paths, current, entry.root))
+      const next = JSON.parse(json)
       // The version names the contents, so an index rebuilt to the same result is still unchanged.
-      next.version = createHash('sha256').update(JSON.stringify(next)).digest('hex').slice(0, 32)
+      next.version = createHash('sha256').update(json).digest('hex').slice(0, 32)
       if (next.version !== payload?.version) payload = next
       cache.set(entry, { index, files, settingsKey, payload })
     }

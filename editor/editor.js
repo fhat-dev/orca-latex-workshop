@@ -2,7 +2,7 @@ import {
   basicSetup, Compartment, defaultHighlightStyle, EditorState, EditorView, indentUnit,
   oneDarkHighlightStyle, stex, StreamLanguage, syntaxHighlighting
 } from './vendor/codemirror.mjs'
-import { latexCompletion } from './features/completion.js'
+import { indexRequest, latexCompletion } from './features/completion.js'
 import { setupBuildControls } from './features/build-controls.js'
 import { issueLabel, openableLocation, renderLog as renderRawLog } from './features/log-view.js'
 import { renderLint } from './features/lint-log.js'
@@ -421,7 +421,7 @@ async function startEditor() {
         EditorState.readOnly.of(doc.readOnly), EditorView.editable.of(!doc.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': 'LaTeX source' }),
         latexCompletion({
-          request: (version) => entry && orca.plugin.request('complete.index', { key: entry.key, version }),
+          request: (version) => entry && orca.plugin.request('complete.index', indexRequest(entry.key, version)),
           scope: () => entry?.key,
           enabled: () => orca.settings.get('completeEnabled'),
           onSettings: (listener) => orca.settings.onDidChange(listener)
