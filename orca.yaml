@@ -1,0 +1,16 @@
+setupAgentStartupPolicy: wait-for-setup
+scripts:
+  setup: |
+    notes="${DESIGN_NOTES_DIR:-$HOME/design-notes}"
+    store="design-notes-orca-latex-workshop"
+
+    if ! npx --yes --package=@fission-ai/openspec@2.4.2 -- \
+        openspec list --store "$store" >/dev/null 2>&1; then
+      if [ ! -e "$notes" ]; then
+        GIT_TERMINAL_PROMPT=0 git clone https://github.com/miaopas/design-notes.git "$notes"
+      fi
+      npx --yes --package=@fission-ai/openspec@2.4.2 -- \
+        openspec store register "$notes/projects/orca-latex-workshop"
+    fi
+
+    npx --yes --package=@fission-ai/openspec@2.4.2 -- openspec list
