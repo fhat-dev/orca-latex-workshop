@@ -259,6 +259,16 @@ test('the save hook finds the folder of a worktree-relative path', async () => {
   assert.deepEqual(await fileLocation(orca, { workspaceId: null, path: path.join(root, 'a.tex') }), { folder: root })
 })
 
+test('the save hook finds a worktree by the repo::path id Orca sends with a save', async () => {
+  const path = await import('node:path')
+  const { fileLocation } = await import('../worker/format/hooks.mjs')
+  const root = path.resolve('/w/tree')
+  const row = { id: 'identity:wt2:local:1', projectId: 'repo', path: root, hostId: 'local' }
+  const orca = { host: { async call() { return { workspaces: [{ ...row, id: 'identity:wt2:local:2', path: path.resolve('/w/other') }, row] } } } }
+  assert.deepEqual(await fileLocation(orca, { workspaceId: `repo::${root}`, path: 'paper/main.tex' }), { folder: path.join(root, 'paper'), worktree: root })
+  assert.deepEqual(await fileLocation(orca, { workspaceId: `other::${root}`, path: 'main.tex' }), {})
+})
+
 test('parenthesised @string and @preamble keep parentheses inside strings and groups', () => {
   const options = bibFormatOptions({})
   const input = '@string(foo = "a)b")\n@preamble( "see (a) here" )\n@string(bar = {x)y})\n@misc(k, title = "t(1)")\n'

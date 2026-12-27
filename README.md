@@ -87,7 +87,7 @@ Under **Orca Settings → Plugins → LaTeX Workshop**:
 | Lint with LaCheck | Off | Also checks the saved document and its inputs with LaCheck after each build |
 | Check citations | Off | Lists unused bibliography entries and undefined citations with checkcites after each successful build |
 | Report duplicate labels | Off | Shows every place a `\label` name is defined more than once |
-| Format .tex files on save | (none) | Fixes applied when you save a `.tex` file in Orca's editor: `quotes`, `inline-math`, `display-math`, `tex-fmt` |
+| Format .tex files on save | (none) | Fixes applied when you save a `.tex` file yourself, in the LaTeX Review editor or Orca's own: `quotes`, `inline-math`, `display-math`, `tex-fmt` |
 | Format .bib files on save | Off | Tidies a `.bib` file when you save it in Orca's editor |
 | .bib sort order | (none) | Sorts entries on save, such as `year-desc, key`; empty keeps the order |
 | .bib first fields | (none) | Fields to put first in each entry, such as `author, title, year` |

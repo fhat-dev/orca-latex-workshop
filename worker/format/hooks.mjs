@@ -7,6 +7,7 @@ import path from 'node:path'
 import { checkoutsOf } from '../checkouts.mjs'
 import { isInside } from '../files.mjs'
 import { extraBinDir, findTool, runTool } from '../lint/tools.mjs'
+import { isWorkspace } from '../windows.mjs'
 import { bibFormatOptions, formatBibtex } from './bibtex.mjs'
 import { readProjectText } from './project-text.mjs'
 import { fixTex, texFixes } from './tex-fixes.mjs'
@@ -111,7 +112,7 @@ export async function fileLocation(orca, { workspaceId, path: file }) {
   const elsewhere = path.isAbsolute(file) ? { folder: path.dirname(file) } : {}
   if (!workspaceId) return elsewhere
   const { workspaces } = await orca.host.call('workspace.list')
-  const row = workspaces.find((item) => item.id === workspaceId)
+  const row = workspaces.find((item) => isWorkspace(item, workspaceId))
   if (!row?.path || row.hostId !== undefined && row.hostId !== 'local') return elsewhere
   const companions = (await checkoutsOf(row).catch(() => [])).slice(1)
   if (!companions.length) {
