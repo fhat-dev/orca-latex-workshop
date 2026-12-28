@@ -58,6 +58,7 @@ export function installInverseSync(target, { context, request, run, feedback }) 
 }
 
 const STALE_MS = 10_000
+const SEARCH_MS = 2000
 const INDICATOR_MS = 2500
 let seenTarget
 let waitingTarget
@@ -98,6 +99,42 @@ async function clearIndicator() {
   await annotations.delete(ref).catch(() => {})
 }
 
+/** Whether the target is history: it was old already when the page loaded. */
+const isPast = (target) => seenTarget === undefined && waitingTarget !== target.id && Date.now() - target.at > STALE_MS
+
+/**
+ * Whether the reader pressed Show in PDF and the page has not followed it yet. A press counts more
+ * than a selection or an older version on the page; the target after a build does not.
+ */
+export function isAsked(target) {
+  return Boolean(target) && !target.auto && target.id !== seenTarget && !isPast(target)
+}
+
+/**
+ * The page and rect of a target. When SyncTeX only knew the block around the line, the words of
+ * the line are looked up in the PDF's text: inside the block, or else on the page after it.
+ */
+export async function placeOnPage(current, target) {
+  const block = { page: target.page, rect: unionRect(target.boxes) }
+  if (!target.words?.length || !target.areas?.length) return block
+  const search = current.scope.get('search')
+  const last = target.areas.at(-1).page
+  const inBlock = ({ pageIndex, bounds }) => target.areas.some(({ page, top, bottom }) =>
+    page === pageIndex + 1 && bounds.y + bounds.height > top - 2 && bounds.y < bottom + 2)
+  const signal = AbortSignal.timeout(SEARCH_MS)
+  try {
+    for (const text of target.words) {
+      const hits = (await search.findAll({ text, ignoreWhitespace: true }, { snippets: false, signal })).filter(({ bounds }) => bounds)
+      const inside = hits.filter(inBlock)
+      const found = inside.length ? inside : hits.filter(({ pageIndex }) => pageIndex === last)
+      if (found.length === 1) return { page: found[0].pageIndex + 1, rect: found[0].bounds }
+    }
+  } catch {
+    // Too slow, or a PDF without text: the block is still right.
+  }
+  return block
+}
+
 /**
  * Follows the editor's Show in PDF: scrolls the live PDF to the last forward-search target and
  * marks it briefly. Called on each state poll, after the live revision is shown. `settled` takes
@@ -107,22 +144,22 @@ export async function followForwardSync({ state, current, pinned, busy, feedback
   const sync = state.pdfSync
   const target = sync?.target
   if (!target || target.id === seenTarget) return
-  const first = seenTarget === undefined
   const stale = Date.now() - target.at > STALE_MS
-  if (first && stale && waitingTarget !== target.id) {
+  if (isPast(target)) {
     seenTarget = target.id
     return
   }
   if (pinned || busy) {
     if (waitingTarget !== target.id) {
       waitingTarget = target.id
-      heldMessage = pinned ? 'Back to live PDF to follow Show in PDF.' : 'Finish or cancel the comment to follow Show in PDF.'
+      heldMessage = busy ? 'Finish or cancel the comment to follow Show in PDF.' : 'Back to live PDF to follow Show in PDF.'
       feedback(heldMessage)
     }
     return
   }
   // Wait for the live revision to load, unless the target is too old to matter.
-  if (current?.revision !== target.revision) {
+  // The one after it is as good: its text is at most a little further.
+  if (!current || (current.revision !== target.revision && current.revision !== state.latest)) {
     if (stale) {
       seenTarget = target.id
       if (waitingTarget === target.id) feedback('Show in PDF timed out. Press it again.')
@@ -139,13 +176,15 @@ export async function followForwardSync({ state, current, pinned, busy, feedback
   if (heldMessage) settled?.(heldMessage)
   heldMessage = null
   const stage = current.scope.get('stage')
-  const rect = clampToPage(unionRect(target.boxes), stage.getPageBox(target.page - 1))
-  stage.reveal(target.page - 1, { rect, behavior: 'smooth', align: { x: 'keep', y: 0.4 } })
+  const place = await placeOnPage(current, target)
+  const index = place.page - 1
+  const rect = clampToPage(place.rect, stage.getPageBox(index))
+  stage.reveal(index, { rect, behavior: 'smooth', align: { x: 'keep', y: 0.4 } })
   await clearIndicator()
   if (sync.indicator === false) return
   const annotations = current.scope.get('annotation')
   const pad = 2
-  const { annotation } = await annotations.create(target.page - 1, {
+  const { annotation } = await annotations.create(index, {
     subtype: 'square', color: '#7465d4', interiorColor: '#aa9ced', opacity: 0.3,
     box: { x: rect.x - pad, y: rect.y - pad, width: rect.width + 2 * pad, height: rect.height + 2 * pad }
   })

@@ -258,22 +258,30 @@ export function createSynctex({ synctexPath, rootDir, overlayDir }) {
       }
     }
     if (!best) return null
-    const mine = data.content.get(best.page).filter((record) => tags.has(record.tag) &&
-      includeOnPage(record.line, best) && (best.end || !data.ends.get(best.page).has(record)))
-    const boxes = visualLines(mine)
+    const boxesOn = (page) => visualLines(data.content.get(page).filter((record) => tags.has(record.tag) &&
+      includeOnPage(record.line, best) && (best.end || !data.ends.get(page).has(record))))
       .sort((a, b) => a.y - b.y)
-      .slice(0, 12)
       .map((strip) => unturned(strip.turn, {
         x: strip.x0,
         y: strip.y - strip.h,
         w: Math.max(12, strip.x1 - strip.x0),
         h: strip.h + strip.d
       }))
-    return { page: best.page, line: best.line, boxes }
+    // Everything the line made, also on later pages: a block can run over a page break.
+    const areas = [...data.content.keys()].filter((page) => page >= best.page).flatMap((page) => {
+      const boxes = boxesOn(page)
+      return boxes.length ? [{
+        page, top: Math.min(...boxes.map(({ y }) => y)), bottom: Math.max(...boxes.map(({ y, h }) => y + h))
+      }] : []
+    })
+    return { page: best.page, line: best.line, boxes: boxesOn(best.page).slice(0, 12), areas }
   }
 
   return {
-    /** Where `line` of `file` landed: the page and a strip per visual line it made there. */
+    /**
+     * Where `line` of `file` landed: the page and a strip per visual line it made there. `areas`
+     * has the height it takes on that page and on later ones.
+     */
     forward(file, line) {
       // Prefer the nearest line at or after the cursor, then the nearest before it.
       return locate(file, (candidate) => candidate >= line ? candidate - line : (line - candidate) * 1000)

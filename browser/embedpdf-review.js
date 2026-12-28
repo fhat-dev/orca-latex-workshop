@@ -1,5 +1,5 @@
 import { holdView } from './held-view.js'
-import { followForwardSync, installInverseSync } from './pdf-synctex.js'
+import { followForwardSync, installInverseSync, isAsked } from './pdf-synctex.js'
 import { applyPdfView, prepareView } from './pdf-view.js'
 
 const $ = (id) => document.getElementById(id)
@@ -523,12 +523,18 @@ async function refresh() {
   }
   updateStatus()
   applyPdfView($('embedpdf'), state.pdfView)
-  if (state.latest && !pinned && !marking && !draft && !current?.scope.get('selection').hasSelection()) {
+  const busy = marking || Boolean(draft)
+  const asked = !busy && isAsked(state.pdfSync?.target)
+  if (asked && pinned) {
+    pinned = false
+    updateStatus()
+  }
+  if (state.latest && !pinned && !busy && (asked || !current?.scope.get('selection').hasSelection())) {
     await show(state.latest)
   }
   if (current) await drawComments()
   await followForwardSync({
-    state, current, pinned, busy: marking || Boolean(draft), feedback,
+    state, current, pinned, busy, feedback,
     settled: (message) => { if ($('feedback').textContent === message) feedback('') }
   })
   const key = JSON.stringify([state.comments, state.activeProposal, state.proposals, current?.revision])

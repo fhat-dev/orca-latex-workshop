@@ -9,6 +9,9 @@ import { isInside } from './files.mjs'
 
 const PREVIEW_TTL_MS = 90_000
 const FRESH_MS = 10_000
+const MAX_PHRASES = 6
+const PHRASE_WORDS = 6
+const PHRASE_CHARACTERS = 48
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 async function readLines(file) {
@@ -123,10 +126,36 @@ export async function openExternalViewer(session, revision, { file, line, page }
   return { opened: true }
 }
 
+/** Runs of plain words of a source line, in order, as a reader would find them in the PDF. */
+export function phrasesOf(line) {
+  const phrases = []
+  const text = line.replace(/\\[^]|%.*/g, (match) => match[0] === '%' ? '' : match)
+    .replace(/\\(?:begin|end|ref|label|cite\w*|input|include\w*)\s*(?:\[[^\]]*\])?\{[^{}]*\}/g, '\n')
+    .replace(/\\([#$%&_{}])/g, '\n').replace(/\\[a-zA-Z@]+\*?|\\./g, '\n')
+  for (const run of text.split(/[^\p{L}\p{M}\p{N} \t.,;:()/]+|--+/u)) {
+    let phrase = []
+    const words = run.trim().split(/\s+/)
+    words.forEach((word, index) => {
+      phrase.push(word)
+      const joined = phrase.join(' ')
+      if (phrase.length < PHRASE_WORDS && joined.length < PHRASE_CHARACTERS && index < words.length - 1) return
+      if (/[\p{L}\p{N}]{2}/u.test(joined)) phrases.push(joined.slice(0, PHRASE_CHARACTERS))
+      phrase = []
+    })
+  }
+  // A longer run is more likely to be there only once.
+  const long = phrases.filter((phrase) => phrase.length >= 12)
+  return (long.length ? long : phrases).slice(0, MAX_PHRASES)
+}
+
 /**
  * Where a source line landed in the latest PDF. Stores it as the browser's next target and
  * reports how many browser previews are open to show it. With `auto` (after a build) it only
  * runs when the after-build setting is on.
+ *
+ * SyncTeX gives every line of a long argument or a table the place where TeX had read all of it.
+ * The target then also has the `words` of the line and the `areas` of that block, and the page
+ * looks the words up there.
  */
 export async function forwardSync(session, { file, line, auto = false, tab } = {}, run = launch) {
   if (auto && session.settings?.synctexAfterBuild !== true) return { skipped: true }
@@ -146,12 +175,15 @@ export async function forwardSync(session, { file, line, auto = false, tab } = {
     ? (await mapSnapshotLine(worktreeFile, snapshotFile, line)).line : line
   const point = await session.syncFor(revision).forward(snapshotFile, mapped)
   if (!point?.boxes.length) throw new Error(`SyncTeX did not find ${file} in the latest PDF.`)
-  session.synctexTarget = { id: randomUUID(), revision: revision.id, page: point.page, boxes: point.boxes, at: Date.now() }
+  const { page, boxes, areas } = point
+  const words = point.line === mapped ? [] : phrasesOf((await readLines(snapshotFile))[mapped - 1] ?? '')
+  session.synctexTarget = { id: randomUUID(), revision: revision.id, page, boxes, auto, at: Date.now(), ...words.length && { words, areas } }
   const now = Date.now()
   // A browser review polls about every second (slower while a PDF loads or the tab is in the
   // background), and its entry expires 90 s after the last poll.
   const viewers = [...(session.previews?.values() ?? [])].filter((preview) => preview.expires > now + PREVIEW_TTL_MS - FRESH_MS).length
-  const result = { page: point.page, viewers }
+  const result = { page, viewers }
+  if (words.length && areas.at(-1).page > page) result.lastPage = areas.at(-1).page
   // Only on request: an external viewer usually takes the focus.
   if (!auto) {
     const external = await openExternalViewer(session, revision, { file: snapshotFile, line: point.line, page: point.page }, run)
