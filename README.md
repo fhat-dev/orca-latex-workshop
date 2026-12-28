@@ -121,7 +121,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 <summary><strong>Editing and building</strong></summary>
 
 - **Compile** builds from saved files. Click the status light to open or close the build log. The tab's **Source** toggle opens Orca's built-in editor.
-- Save TeX files and their inputs in Orca to rebuild the PDF. The browser keeps its page and scroll position when a fresh PDF arrives. If a build fails, the last successful PDF stays visible.
+- Save TeX files and their inputs in Orca to rebuild the PDF. The browser keeps its page and scroll position when a fresh PDF arrives. If a build fails, the last successful PDF stays visible. A save that changes nothing doesn't build. After a change outside the worktree, such as an updated TeX package, use **Compile** or **Rebuild**.
 - In the build log, click a diagnostic with a TeX file and line to jump there.
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.

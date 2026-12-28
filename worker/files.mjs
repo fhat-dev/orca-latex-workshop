@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { cp, lstat, mkdir, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -52,6 +52,33 @@ export async function copySources(source, destination) {
     preserveTimestamps: true,
     filter: (file) => snapshotSource(canonical, file)
   })
+}
+
+/**
+ * Whether `copySources` would make the same copy of `source` again. Files with the same size and
+ * time count as the same, as they do for make; the others are read.
+ */
+export async function sameSources(source, copy) {
+  const canonical = await realpath(source)
+  const list = async (folder, wanted) => {
+    const names = (await readdir(folder)).sort()
+    const keep = await Promise.all(names.map((name) => wanted(path.join(folder, name))))
+    return names.filter((_, index) => keep[index])
+  }
+  async function same(ours, theirs) {
+    const [a, b] = await Promise.all([lstat(ours), lstat(theirs)])
+    if ((a.mode & 0o170111) !== (b.mode & 0o170111)) return false
+    if (a.isSymbolicLink()) return await readlink(ours) === await readlink(theirs)
+    if (a.isFile()) {
+      return a.size === b.size && (Math.floor(a.mtimeMs) === Math.floor(b.mtimeMs) ||
+        (await readFile(ours)).equals(await readFile(theirs)))
+    }
+    const [names, others] = await Promise.all([list(ours, (file) => snapshotSource(canonical, file)), list(theirs, () => true)])
+    if (names.length !== others.length || names.some((name, index) => name !== others[index])) return false
+    for (const name of names) if (!await same(path.join(ours, name), path.join(theirs, name))) return false
+    return true
+  }
+  return same(canonical, copy)
 }
 
 export async function writeJson(file, value) {
