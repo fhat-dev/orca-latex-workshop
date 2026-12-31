@@ -5,8 +5,9 @@ import path from 'node:path'
 import { buildSnapshot } from './build.mjs'
 import { ignoredChange } from './build-paths.mjs'
 import { loadDiagnosis } from './diagnose.mjs'
-import { isInside, readJson, writeJson } from './files.mjs'
+import { isInside, readJson, sameSources, writeJson } from './files.mjs'
 import { startLint } from './lint/index.mjs'
+import { pdfLook } from './pdf-look.mjs'
 import { Conflict, activeProposal, cleanupRunning, newCommentIds, loadProposal, publicProposal, reconcileAcceptance } from './proposals.mjs'
 import { createSynctex } from './synctex.mjs'
 
@@ -203,14 +204,44 @@ export class Session {
     return { stopped: false, cancelled: scheduled }
   }
 
+  /** What a build depends on besides the worktree, or null when it can read files elsewhere. */
+  buildInput() {
+    const { buildExternalCommand = '', buildSearchPaths = '' } = this.settings
+    return buildExternalCommand.trim() || buildSearchPaths.trim() ? null : JSON.stringify(this.settings)
+  }
+
+  /** Whether the last build succeeded with these settings and the files in `source`. */
+  async alreadyBuilt(source) {
+    const input = this.buildInput()
+    if (!this.latest || !input || input !== this.builtWith) return false
+    return sameSources(source, this.latest.snapshot).catch(() => false)
+  }
+
+  /** Whether a new PDF shows a reader the same as the last one, from the same files. */
+  async looksLikeLatest(revision) {
+    if (!await this.alreadyBuilt(revision.snapshot)) return false
+    const [before, after] = await Promise.all([this.latest, revision].map(async ({ id, pdf }) => pdfLook(await readFile(pdf), id)))
+      .catch(() => [])
+    return Boolean(before) && before === after
+  }
+
   async build() {
     if (this.building || !this.pending || this.signal.aborted) return
+    const { automatic } = this.pending
     this.pending = null
     this.building = true
-    this.status = 'building'
-    const started = Date.now()
     const controller = new AbortController()
     this.buildController = controller
+    // A file event does not always mean a change: a file can be saved again as it was.
+    if (automatic && (await this.alreadyBuilt(this.workspace.path) || this.signal.aborted)) {
+      this.building = false
+      this.buildController = null
+      this.armBuild()
+      return
+    }
+    this.status = 'building'
+    const started = Date.now()
+    const input = this.buildInput()
     const lint = startLint(this)
     let built = null
     try {
@@ -227,7 +258,11 @@ export class Session {
       this.error = error
       this.durationMs = durationMs
       this.logTail = logTail
-      if (revision) {
+      if (revision && await this.looksLikeLatest(revision)) {
+        // The page would open a new version, and comments would belong to an older one, for nothing.
+        await rm(path.dirname(revision.snapshot), { recursive: true, force: true })
+        built = this.latest
+      } else if (revision) {
         await writeJson(this.revisionPath(revision.id), revision)
         await writeJson(path.join(this.directory, 'latest.json'), revision)
         this.latest = revision
@@ -236,15 +271,17 @@ export class Session {
         await this.serialize(() => this.pruneRevisions()).catch((error) => {
           this.watchError = 'Could not clean up older PDF revisions: ' + error.message
         })
+        built = revision
       }
-      built = revision
-      this.status = revision ? 'ready' : 'failed'
+      this.builtWith = built && input
+      this.status = built ? 'ready' : 'failed'
     } catch (error) {
       this.stopped = controller.signal.aborted && !this.signal.aborted
       this.error = this.stopped ? 'Build stopped.' : error.message
       this.issues = []
       this.durationMs = Date.now() - started
       this.logTail = ''
+      this.builtWith = null
       this.status = 'failed'
     } finally {
       this.building = false

@@ -8,10 +8,10 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { gzipSync } from 'node:zlib'
-import { forwardSync, inverseSync, mapSnapshotLine, openExternalViewer, pdfFilterCss, pdfState, registerPdfSynctex, splitCommandLine } from '../worker/pdf-synctex.mjs'
+import { forwardSync, inverseSync, mapSnapshotLine, openExternalViewer, pdfFilterCss, pdfState, phrasesOf, registerPdfSynctex, splitCommandLine } from '../worker/pdf-synctex.mjs'
 import { describeForward } from '../editor/features/synctex.js'
 import { pdfViewCss, prepareView, viewDefaults } from '../browser/pdf-view.js'
-import { clampToPage, followForwardSync, installInverseSync, resetForwardSync, unionRect } from '../browser/pdf-synctex.js'
+import { clampToPage, followForwardSync, installInverseSync, isAsked, placeOnPage, resetForwardSync, unionRect } from '../browser/pdf-synctex.js'
 import { startServer } from '../worker/server.mjs'
 import { createSynctex } from '../worker/synctex.mjs'
 
@@ -152,6 +152,62 @@ test('a real two-column document maps words and lines both ways', { skip: !hasPd
   const { boxes } = await sync.forward(file, last.line)
   assert.ok(boxes.every((box) => box.x > 0 && box.x + box.w < 8.5 * 72 && box.y > 0 && box.y + box.h < height), 'boxes stay on a landscape page')
   assert.ok(boxes.some((box) => last.x > box.x && last.x < box.x + box.w && last.y > box.y && last.y < box.y + box.h + 1))
+})
+
+test('Show in PDF sends the words of a line inside a long argument, and where the argument is', { skip: !hasPdflatex && 'needs pdflatex' }, async (t) => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), 'orca-latex-place-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const filler = Array.from({ length: 60 }, (_, index) => `The survey has sentence number ${index + 1} here.\n\n`).join('')
+  const text = ['\\documentclass{article}', '\\newcommand{\\remark}[1]{{\\itshape #1}}', '\\begin{document}', 'A plain line.', '',
+    '\\remark{', '% a note', 'Alpha words open the argument.', '', filler, 'Omega words close it here.', '}', '\\end{document}', ''].join('\n')
+  await writeFile(path.join(directory, 'main.tex'), text)
+  await promisify(execFile)('pdflatex', ['-interaction=nonstopmode', '-synctex=1', 'main.tex'], { cwd: directory })
+  const sync = createSynctex({ synctexPath: path.join(directory, 'main.synctex.gz'), rootDir: directory })
+  const session = {
+    workspace: { path: directory }, syncFor: () => sync,
+    latest: { id: randomUUID(), snapshot: directory, root: path.join(directory, 'main.tex') }
+  }
+  const show = async (start) => {
+    const line = text.split('\n').findIndex((candidate) => candidate.startsWith(start)) + 1
+    return { result: await forwardSync(session, { file: 'main.tex', line }), target: session.synctexTarget }
+  }
+  const alpha = await show('Alpha')
+  const omega = await show('Omega')
+  assert.deepEqual(alpha.target.words, ['Alpha words open the argument.'])
+  assert.deepEqual(omega.target.words, ['Omega words close it here.'])
+  assert.deepEqual(alpha.target.areas, omega.target.areas)
+  assert.ok(alpha.target.areas.at(-1).page > alpha.target.page)
+  assert.deepEqual(alpha.result, { page: 1, viewers: 0, lastPage: alpha.target.areas.at(-1).page })
+  // SyncTeX knows a line outside the argument itself, and a comment has no words in the PDF.
+  for (const start of ['A plain', '% a note']) assert.equal((await show(start)).target.words, undefined, start)
+})
+
+test('the words of a line leave out what LaTeX does not print', () => {
+  assert.deepEqual(phrasesOf('We \\emph{measure} it, see \\cite{key} % not this'), ['We', 'measure', 'it, see'])
+  assert.deepEqual(phrasesOf('One two three four five six seven eight nine ten'), ['One two three four five six', 'seven eight nine ten'])
+  assert.deepEqual(phrasesOf('    & \\$9M funded by the foundation -- and more \\\\'), ['9M funded by the foundation'])
+  assert.deepEqual(phrasesOf('\\begin{center} % note'), [])
+})
+
+test('the page looks for the words inside the block, then on the page after it', async () => {
+  const hit = (page, y) => ({ pageIndex: page - 1, bounds: { x: 80, y, width: 90, height: 10 } })
+  const found = { twice: [hit(3, 200), hit(3, 300)], outside: [hit(1, 50), hit(3, 40)], inside: [hit(1, 50), hit(3, 250)], next: [hit(1, 50), hit(5, 60)] }
+  const queries = []
+  const current = { scope: { get: () => ({ findAll: async (query, options) => {
+    queries.push(query.text)
+    assert.equal(options.snippets, false)
+    if (query.text === 'broken') throw new Error('No text')
+    return found[query.text]
+  } }) } }
+  const target = { page: 3, boxes: [{ x: 72, y: 100, w: 200, h: 10 }], areas: [{ page: 3, top: 100, bottom: 700 }, { page: 4, top: 50, bottom: 90 }] }
+  const block = { page: 3, rect: { x: 72, y: 100, width: 200, height: 10 } }
+  const place = (...words) => placeOnPage(current, { ...target, words })
+  assert.deepEqual(await place('twice', 'outside', 'inside', 'next'), { page: 3, rect: found.inside[1].bounds })
+  assert.deepEqual(queries, ['twice', 'outside', 'inside'])
+  assert.deepEqual(await place('next'), { page: 5, rect: found.next[1].bounds })
+  assert.deepEqual(await place('twice', 'outside'), block)
+  assert.deepEqual(await place('broken', 'inside'), block)
+  assert.deepEqual(await placeOnPage(current, target), block)
 })
 
 test('Show in PDF finds a chapter that TeX read through a link', { skip: process.platform === 'win32' }, async (t) => {
@@ -391,6 +447,7 @@ test('an external viewer command runs without a shell on a stable PDF copy', asy
   assert.equal(describeForward({ page: 1, viewers: 0, external: { opened: true } }), 'Page 1')
   assert.equal(describeForward({ page: 4, viewers: 1 }), 'Page 4')
   assert.equal(describeForward({ page: 3, viewers: 0 }), 'Page 3. Open in browser to see it.')
+  assert.equal(describeForward({ page: 3, lastPage: 5, viewers: 1 }), 'Pages 3–5')
   assert.equal(describeForward({ skipped: true }), '')
 
   // The real launcher passes each argument as is: here Node writes them to a file.
@@ -493,6 +550,19 @@ test('the browser follows Show in PDF targets only when it can show them', async
   await follow({ pdfSync: { target: null } }, view.current)
   await follow({}, view.current)
   assert.deepEqual(view.calls, [])
+
+  // A build that finished since then: its text is there too.
+  view = page('r5')
+  await follow({ latest: 'r5', pdfSync: { target: target('t7', 'r4') } }, view.current)
+  assert.equal(view.calls[0][0], 'reveal')
+
+  // Only a press that was not followed yet, and not one from before the page was opened, is asked for.
+  assert.equal(isAsked(target('t7', 'r4')), false)
+  assert.equal(isAsked(target('t8', 'r5')), true)
+  assert.equal(isAsked({ ...target('t8', 'r5'), auto: true }), false)
+  assert.equal(isAsked(null), false)
+  resetForwardSync()
+  assert.equal(isAsked(target('t8', 'r5', 60_000)), false)
 })
 
 test('a drag that ends with a click does not open the source', (t) => {

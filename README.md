@@ -121,7 +121,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 <summary><strong>Editing and building</strong></summary>
 
 - **Compile** builds from saved files. Click the status light to open or close the build log. The tab's **Source** toggle opens Orca's built-in editor.
-- Save TeX files and their inputs in Orca to rebuild the PDF. The browser keeps its page and scroll position when a fresh PDF arrives. If a build fails, the last successful PDF stays visible.
+- Save TeX files and their inputs in Orca to rebuild the PDF. The browser keeps its page and scroll position when a fresh PDF arrives. If a build fails, the last successful PDF stays visible. A save that changes nothing doesn't build. After a change outside the worktree, such as an updated TeX package, use **Compile** or **Rebuild**.
 - In the build log, click a diagnostic with a TeX file and line to jump there.
 - When the log has an error or warning, click the agent icon to reuse the diagnosis tab for that document. If none exists, choose an agent configured in Orca to start **LaTeX diagnosis · &lt;file&gt;** in the current worktree. Later builds can be sent to the same tab with their diagnostics and log excerpt.
 - To jump to an existing chat tab, Workshop uses Orca Computer Use with Accessibility enabled. If it can't select the tab reliably, the build log shows the tab's title.
@@ -180,7 +180,7 @@ With automatic builds off, use **Compile** in the editor or **Rebuild** in the b
 <details>
 <summary><strong>PDF viewing and source navigation</strong></summary>
 
-- Click **Show in PDF** (the target icon) in the LaTeX Review editor, or press Cmd+Option+J (Ctrl+Alt+J on Windows and Linux), to scroll the browser PDF to the cursor's line and highlight it for a moment. Turn on **Show the cursor in the PDF after each build** to do this after every successful build, from the LaTeX Review tab you used last. While text is selected in the browser PDF, it keeps the current PDF and waits; clear the selection to follow.
+- Click **Show in PDF** (the target icon) in the LaTeX Review editor, or press Cmd+Option+J (Ctrl+Alt+J on Windows and Linux), to scroll the browser PDF to the cursor's line and highlight it for a moment. Turn on **Show the cursor in the PDF after each build** to do this after every successful build, from the LaTeX Review tab you used last. In a long argument or table, where SyncTeX only knows the whole block, the page looks up the words of your line; if they aren't there exactly once, it shows the block. A press also works while text is selected in the browser PDF or an earlier version is shown; only a comment you are writing holds it back. After a build, a selection keeps the current PDF until you clear it.
 - Cmd-click (Ctrl-click on Windows and Linux) on the browser PDF to open the source line under the pointer. Orca opens the file in the LaTeX Review editor with the cursor on that line. **Jump from PDF to source** can switch this to a double-click or turn it off. With a double-click, the word it selects is cleared after the jump; drag to select text for a comment.
 - Navigation uses the SyncTeX data of the latest PDF, or of the PDF you are looking at for a click. If the file changed since that build, Workshop finds the same line by its text, or says the line is approximate.
 - Only `.tex` files in the worktree open. Text from a class, a package or a file outside the worktree shows a message instead.

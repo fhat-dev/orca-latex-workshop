@@ -16,7 +16,8 @@ export function cursorLine(view) {
 export function describeForward(result) {
   if (!result || result.skipped) return ''
   if (result.external?.error) return result.external.error
-  return result.viewers || result.external ? `Page ${result.page}` : `Page ${result.page}. Open in browser to see it.`
+  const page = result.lastPage ? `Pages ${result.page}–${result.lastPage}` : `Page ${result.page}`
+  return result.viewers || result.external ? page : `${page}. Open in browser to see it.`
 }
 
 /**

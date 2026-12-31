@@ -1,4 +1,5 @@
-import { followForwardSync, installInverseSync } from './pdf-synctex.js'
+import { holdView } from './held-view.js'
+import { followForwardSync, installInverseSync, isAsked } from './pdf-synctex.js'
 import { applyPdfView, prepareView } from './pdf-view.js'
 
 const $ = (id) => document.getElementById(id)
@@ -121,11 +122,24 @@ async function drawComments() {
 
 async function show(revision) {
   if (revision === current?.revision) return
+  const bytes = new Uint8Array(await (await request('pdf/' + revision)).arrayBuffer())
+  if (!current) return openVersion(revision, bytes)
+  const held = holdView($('embedpdf'))
+  try {
+    await openVersion(revision, bytes)
+    // The marks belong to the picture: they are there when the new version comes to light.
+    await drawComments()
+    await held.ready()
+  } finally {
+    held.release()
+  }
+}
+
+async function openVersion(revision, bytes) {
   const previous = current
   const stage = previous?.scope.get('stage')
   const viewpoint = stage?.getViewpoint()
   const pageIndex = stage?.getCurrentPageIndex()
-  const bytes = new Uint8Array(await (await request('pdf/' + revision)).arrayBuffer())
   const { document } = await viewer.documents.open({ kind: 'bytes', bytes }, { name: state.root })
   const scope = viewer.forDocument(document.id)
   current = { revision, id: document.id, scope }
@@ -509,12 +523,18 @@ async function refresh() {
   }
   updateStatus()
   applyPdfView($('embedpdf'), state.pdfView)
-  if (state.latest && !pinned && !marking && !draft && !current?.scope.get('selection').hasSelection()) {
+  const busy = marking || Boolean(draft)
+  const asked = !busy && isAsked(state.pdfSync?.target)
+  if (asked && pinned) {
+    pinned = false
+    updateStatus()
+  }
+  if (state.latest && !pinned && !busy && (asked || !current?.scope.get('selection').hasSelection())) {
     await show(state.latest)
   }
   if (current) await drawComments()
   await followForwardSync({
-    state, current, pinned, busy: marking || Boolean(draft), feedback,
+    state, current, pinned, busy, feedback,
     settled: (message) => { if ($('feedback').textContent === message) feedback('') }
   })
   const key = JSON.stringify([state.comments, state.activeProposal, state.proposals, current?.revision])

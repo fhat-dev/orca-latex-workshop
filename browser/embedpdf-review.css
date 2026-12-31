@@ -124,8 +124,9 @@ main[data-comments-hidden] { grid-template-columns: minmax(0, 1fr) 42px; }
   }
   [data-comments-hidden] #comments-panel { background: var(--surface); }
 }
-#embedpdf { display: flex; min-width: 0; min-height: 0; }
+#embedpdf { position: relative; display: flex; min-width: 0; min-height: 0; }
 #embedpdf embedpdf-viewer { flex: 1; min-width: 0; min-height: 0; }
+#embedpdf [data-held-view] { position: absolute; inset: 0; z-index: 1; }
 aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--border); }
 .sidebar-header { display: flex; align-items: center; gap: 9px; flex: none; padding: 15px 18px; border-bottom: 1px solid var(--border); background: var(--surface); }
 h2 { font-size: 16px; font-weight: 670; letter-spacing: -.018em; }
