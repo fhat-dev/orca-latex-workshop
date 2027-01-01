@@ -13,6 +13,7 @@ import { createSynctex } from './synctex.mjs'
 
 const IDLE_MS = 90_000
 const KEEP_RECENT = 3
+const MAX_MISSED_REUSE = 3
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 export class Session {
@@ -31,6 +32,8 @@ export class Session {
   pending = null
   building = false
   watching = false
+  lastBuild = null
+  missedReuse = 0
 
   constructor({ workspace, root, directory, settings = {} }) {
     Object.assign(this, { workspace, root, directory, settings })
@@ -247,7 +250,9 @@ export class Session {
     try {
       const result = await buildSnapshot(
         path.join(this.directory, 'revisions'), this.workspace.path, this.root,
-        AbortSignal.any([this.signal, controller.signal]), this.settings
+        AbortSignal.any([this.signal, controller.signal]), this.settings,
+        // Rebuild and Compile always start from scratch, so they can settle any doubt.
+        { live: true, last: automatic && this.missedReuse < MAX_MISSED_REUSE ? this.lastBuild : null }
       )
       // A build that finished before the stop arrived keeps its PDF.
       this.stopped = !result.revision && controller.signal.aborted && !this.signal.aborted
@@ -258,6 +263,11 @@ export class Session {
       this.error = error
       this.durationMs = durationMs
       this.logTail = logTail
+      // A document whose files never settle, or an error that stays, would pay for the attempt on
+      // every save. The first build that works after a failed one allows it again.
+      if (revision && (result.reused || !automatic || this.completedStatus === 'failed')) this.missedReuse = 0
+      else if (result.missedReuse) this.missedReuse += 1
+      this.reused = result.reused
       if (revision && await this.looksLikeLatest(revision)) {
         // The page would open a new version, and comments would belong to an older one, for nothing.
         await rm(path.dirname(revision.snapshot), { recursive: true, force: true })
@@ -266,6 +276,8 @@ export class Session {
         await writeJson(this.revisionPath(revision.id), revision)
         await writeJson(path.join(this.directory, 'latest.json'), revision)
         this.latest = revision
+        // Its files stay as long as it is the latest. A build that is removed above is never kept here.
+        this.lastBuild = result.build
         // Serialize with comment and proposal mutations. Cleanup errors must
         // never turn a successful TeX build into a failed preview.
         await this.serialize(() => this.pruneRevisions()).catch((error) => {

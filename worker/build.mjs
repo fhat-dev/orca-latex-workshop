@@ -13,9 +13,10 @@ import { searchPaths } from './build-paths.mjs'
 import { copySources, isInside } from './files.mjs'
 import { issueFilter } from './log/filter.mjs'
 import { sortIssues } from './logparse.mjs'
+import { compileFromLast, describeBuild } from './reuse.mjs'
 import { detectTools } from './tools.mjs'
 
-export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}, { diffBase, prepare } = {}) {
+export async function buildSnapshot(directory, source, relativeRoot, signal, settings = {}, { diffBase, prepare, live = false, last = null } = {}) {
   const {
     engine: engineSetting = 'auto', useLatexmk = true, texBinDir = '', buildExternalCommand = '', buildOutDir = '',
     buildMagicOptions = false, buildSearchPaths = ''
@@ -59,7 +60,7 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
     const extra = searchPaths(buildSearchPaths, snapshot)
     const logFilter = issueFilter(settings)
     const magic = buildMagicOptions && !buildExternalCommand.trim() ? await readMagic(root) : null
-    const compile = () => buildExternalCommand.trim()
+    const compile = (options) => buildExternalCommand.trim()
       ? runExternalBuild({
         command: buildExternalCommand, outDirSetting: buildOutDir, root, projectRoot: snapshot, outDir: output, base, searchDirs: dirs, searchPaths: extra.dirs, signal, keepIssue: logFilter.keep
       })
@@ -68,9 +69,17 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
         // As in LaTeX Workshop, % !BIB comments bypass latexmk, which picks its own tool.
         useLatexmk: useLatexmk && !magic?.hasBib,
         shellEscape: false, trustProjectLatexmkrc: false, signal, searchPaths: extra.dirs, keepIssue: logFilter.keep,
-        ...magicCompileOptions(magic)
+        ...magicCompileOptions(magic), ...options
       })
-    const run = await retryClean(await compile(), { pristine, snapshot, root: relativeRoot, output, settings, signal, compile })
+    const started = Date.now()
+    // Only the live preview: a proposal and the check before accepting it are always built from scratch.
+    const build = live ? await describeBuild({ base, source: pristine, snapshot, output, root: relativeRoot, engine, tools, settings }) : null
+    const quick = await compileFromLast({ last, build, compile, signal })
+    if (quick === null) {
+      await Promise.all([snapshot, output].map((folder) => rm(folder, { recursive: true, force: true })))
+      await copySources(pristine, snapshot)
+    }
+    const run = quick ?? await retryClean(await compile(), { pristine, snapshot, root: relativeRoot, output, settings, signal, compile })
     for (const message of [...extra.warnings, ...(magic?.warnings ?? [])].reverse()) run.issues.unshift({ severity: 'warning', file: null, line: null, message })
     const issues = sortIssues([...logFilter.problems, ...run.issues]).slice(0, 100).map((issue) => {
       if (!issue.file) return issue
@@ -79,10 +88,11 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
         ? { ...issue, file: path.relative(snapshot, absolute) }
         : issue
     })
-    const { durationMs, logTail } = run
+    const { logTail } = run
+    const durationMs = Date.now() - started
     if (!run.ok || run.steps.some((step) => !step.missing && step.code !== 0)) {
       await rm(base, { recursive: true, force: true })
-      return { issues, durationMs, logTail, error: issues.find((issue) => issue.severity === 'error')?.message ?? 'TeX exited with an error.' }
+      return { issues, durationMs, logTail, missedReuse: quick === null, error: issues.find((issue) => issue.severity === 'error')?.message ?? 'TeX exited with an error.' }
     }
     // SyncTeX names files under `snapshot`, so the untouched copy moves to that path. The outputs of
     // an external command that writes beside the document stay together in the folder it built in.
@@ -95,7 +105,7 @@ export async function buildSnapshot(directory, source, relativeRoot, signal, set
     const pdf = await readFile(pdfPath)
     const checksum = createHash('sha256').update(pdf).digest('hex')
     const synctex = run.synctexPath ? moved(run.synctexPath) : path.join(output, (magic?.jobname ?? path.basename(relativeRoot, path.extname(relativeRoot))) + '.synctex.gz')
-    return { issues, durationMs, logTail, revision: { id, snapshot, root, pdf: pdfPath, checksum, synctex } }
+    return { issues, durationMs, logTail, reused: Boolean(quick), missedReuse: quick === null, build, revision: { id, snapshot, root, pdf: pdfPath, checksum, synctex } }
   } catch (error) {
     await rm(base, { recursive: true, force: true })
     throw error

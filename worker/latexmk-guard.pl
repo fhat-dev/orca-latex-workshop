@@ -60,6 +60,15 @@ no warnings;
         return $original{parse_aux1}->(@_);
     };
 
+    # Before 4.82 latexmk takes a file of the same size as unchanged when it was written again within
+    # a second, and a rebuild that starts from earlier files then keeps an old citation. So what was
+    # written since latexmk started is always compared by content.
+    my $fdb_get = \&main::fdb_get;
+    *{'main::fdb_get'} = sub {
+        delete $fdb_current{ $_[0] } if ( ( stat $_[0] )[9] || 0 ) >= $^T;
+        return $fdb_get->(@_);
+    } if defined &main::fdb_get;
+
     # Biber reads biber.conf from the document's folder, and that file can name any output path.
     if ( defined $biber && $biber !~ /^\s*(?:NONE|internal)\b/ && $biber !~ /--noconf|--configfile/ ) {
         $biber .= ' --noconf' if $biber !~ s/%O/--noconf %O/;
