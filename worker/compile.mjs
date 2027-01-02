@@ -217,8 +217,9 @@ async function compileOnce(options, format) {
     const flag = { pdflatex: '-pdf', xelatex: '-pdfxe', lualatex: '-pdflua' }[options.engine]
     // -g: the plugin builds only when something changed, but latexmk cannot see every change
     // (a file switching to its unsaved copy in the overlay folder looks unchanged to it).
+    // From the last build's files TeX runs anyway, and BibTeX, Biber and makeindex only when due.
     const rc = latexmkRcArgs({ dir, trustProjectRc: Boolean(options.trustProjectLatexmkrc) })
-    const args = [...rc, '-r', LATEXMK_GUARD, flag, '-f', '-g', ...common.filter((arg) => !arg.startsWith('-output-directory'))]
+    const args = [...rc, '-r', LATEXMK_GUARD, flag, ...(options.fromLast ? ['-halt-on-error'] : ['-f', '-g']), ...common.filter((arg) => !arg.startsWith('-output-directory'))]
     args.push(...engineOptions.map((option) => `-latexoption=${option}`))
     // latexmk runs this command line for pdfLaTeX, with its own options (%O) and the file (%S).
     if (format) args.push(`-pdflatex="${engineCommand}" -fmt=${format.name} %O %S`)
@@ -230,7 +231,9 @@ async function compileOnce(options, format) {
       return compileOnce({ ...options, useLatexmk: false }, format)
     }
     const refused = /^WORKSHOP-REFUSED-NAME (.*)$/m.exec(result.output)
-    steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut })
+    // Its second and later passes each checked the auxiliary files of the one before (reuse.mjs).
+    const passes = Math.max(0, ...[...result.output.matchAll(/^Run number (\d+) of rule '(?:pdf|xe|lua)latex'/gm)].map(([, number]) => Number(number)))
+    steps.push({ tool: 'latexmk', code: result.code, timedOut: result.timedOut, passes })
     if (refused) toolError = `The document uses a file name that could run a command, so the build was stopped: ${refused[1].slice(0, 200)}`
     else if (result.timedOut) toolError = `latexmk took longer than ${(options.stepTimeoutMs ?? STEP_TIMEOUT_MS) / 1000} s and was stopped.`
     else if (result.code !== 0 && !(await exists(logPath))) toolError = result.output.trim().slice(-2000)
